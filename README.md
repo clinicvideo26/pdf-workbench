@@ -1,6 +1,10 @@
 # PDF Workbench
 
-A browser-based PDF editor in a single `index.html`. Everything runs client-side: the PDF never leaves the user's browser.
+A browser-based PDF editor in a single `index.html`: a landing page with upload and drag-and-drop, then a full editor.
+
+Live: https://pdf-workbench.onrender.com
+
+ Everything runs client-side: the PDF never leaves the user's browser.
 
 ## Features
 
@@ -32,5 +36,7 @@ It's a static site with no build step.
 ## Limitations
 
 - Edited text is written in Helvetica, so it won't match the original font exactly.
+- Editing or whiting out text covers it visually; the original text is still in the file underneath. Don't use Whiteout to redact confidential information.
+- Objects placed before rotating a page don't rotate with it. Rotate pages first, then edit.
 - Editing works on text runs as pdf.js reports them; scanned (image-only) PDFs have no editable text.
 - No AI or summarizing: the document is never sent anywhere.
