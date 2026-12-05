@@ -10,7 +10,9 @@ Live: https://pdf-workbench.onrender.com
 
 - Click existing text to edit it in place; click anywhere to add new text
 - Highlight, underline, strike out, freehand, rectangle, ellipse, line, arrow, whiteout
-- Drawn signature and image stamps (PNG/JPEG)
+- Signatures: draw, type, or upload a photo/scan (white background removed, empty space trimmed)
+- Stamps: Approved, Paid, Received, Reviewed, Rejected, Confidential, Draft (dated today), or upload your own stamp image
+- Images: upload PNG/JPEG (logo, photo); placed at its real proportions
 - Everything movable and resizable after placing; undo (Ctrl+Z), delete (Del)
 - Find and replace across the document
 - Fill form fields (text, checkbox, dropdown), flattened on download
