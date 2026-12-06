@@ -108,6 +108,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .obj.sel{outline:1.5px solid var(--accent);outline-offset:1px}
 .obj svg{display:block;width:100%;height:100%;overflow:visible}
 .obj img{display:block;width:100%;height:100%}
+.obj .txt:empty::before{content:attr(data-ph);color:#9aa1b1;font-style:italic;pointer-events:none}
+.obj.sel .txt{box-shadow:0 0 0 1px rgba(47,91,208,.35)}
 .obj .txt{white-space:pre;outline:none;font-family:Helvetica,Arial,sans-serif;line-height:1.18;
   padding:0;margin:0;min-width:6px;min-height:1em}
 .hdl{position:absolute;width:9px;height:9px;background:var(--panel);border:1.5px solid var(--accent);
@@ -484,7 +486,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   var $ = function (i) { return document.getElementById(i); };
   var srcBytes = null, pdfDoc = null, pages = [], scale = 1, tool = "text";
   var history = [], signature = null, stamp = null, formFields = [], downloads = null;
-  var sel = null, uid = 1, busy = false;
+  var sel = null, uid = 1, busy = false, inkTouched = false;
 
   var TOOLS = [
     { id:"text",      label:"Text",      hint:"Click any existing text to edit it. Click empty space to add new text." },
@@ -611,7 +613,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         return pg.render({ canvasContext:ctx,
           viewport: pg.getViewport({ scale:scale * dpr, rotation:total }) }).promise
           .then(function () { return pg.getTextContent(); })
-          .then(function (tc) { buildText(meta, tc, vp); });
+          .then(function (tc) { buildText(meta, tc, vp, pg); });
       }).then(function () { renderObjs(idx); });
     });
     return Promise.all(jobs).then(renderThumbs).then(function () {
@@ -621,7 +623,30 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   }
 
   // clickable text runs, positioned over the canvas
-  function buildText(meta, tc, vp) {
+  // Which standard font family best matches a PDF font: "serif" (Times), "sans" (Helvetica), "mono" (Courier).
+  function fontInfo(pg, tc, fontName) {
+    var name = "", fam = "";
+    try { var fo = pg.commonObjs.has(fontName) ? pg.commonObjs.get(fontName) : null; name = (fo && fo.name) || ""; } catch (e) {}
+    try { fam = (tc.styles && tc.styles[fontName] && tc.styles[fontName].fontFamily) || ""; } catch (e) {}
+    var n = name.toLowerCase(), family;
+    if (/courier|mono|consol/.test(n) || fam === "monospace") family = "mono";
+    else if (/times|roman|serif(?!.*sans)|georgia|garamond|cambria|book|minion|palatino|century/.test(n) && !/sans/.test(n)) family = "serif";
+    else if (/arial|helvet|calibri|sans|verdana|tahoma|segoe|roboto|inter|open|lato|gothic/.test(n)) family = "sans";
+    else family = fam === "serif" ? "serif" : "sans";
+    return { family:family, bold:/bold|black|heavy|semibold|demi/.test(n), italic:/italic|oblique/.test(n) };
+  }
+  var CSS_FONT = {
+    serif:'"Times New Roman", Times, "Liberation Serif", serif',
+    sans:'Helvetica, Arial, "Liberation Sans", sans-serif',
+    mono:'"Courier New", Courier, "Liberation Mono", monospace'
+  };
+  function styleText(t, o) {
+    t.style.fontFamily = CSS_FONT[o.font || "sans"];
+    t.style.fontWeight = o.bold ? "700" : "400";
+    t.style.fontStyle = o.italic ? "italic" : "normal";
+  }
+
+  function buildText(meta, tc, vp, pg) {
     var tl = meta.el.tl;
     tl.textContent = "";
     meta.runs = [];
@@ -631,7 +656,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       var h = Math.hypot(m[2], m[3]);
       if (!h) return;
       var w = (it.width || 0) * scale;
-      var run = { i:i, x:m[4] / scale, yb:m[5] / scale, w:w / scale, h:h / scale, str:it.str };
+      var fi = fontInfo(pg, tc, it.fontName);
+      var run = { i:i, x:m[4] / scale, yb:m[5] / scale, w:w / scale, h:h / scale, str:it.str,
+                  font:fi.family, bold:fi.bold, italic:fi.italic };
       meta.runs.push(run);
       if (meta.hidden[i]) return;
       var s = document.createElement("span");
@@ -671,6 +698,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       t.textContent = o.text;
       t.style.fontSize = o.size * scale + "px";
       t.style.color = o.color;
+      styleText(t, o);
+      t.dataset.ph = "Type here";
       if (o.bg) { d.style.background = "#fff"; }
       t.addEventListener("input", function () {
         o.text = t.innerText.replace(/\n$/, "");
@@ -678,10 +707,32 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         o.w = r.width / scale; o.h = r.height / scale;
         d.style.width = "auto"; d.style.height = "auto";
       });
+      // Press and drag on the text = move the box. A plain click = place the cursor and type.
       t.addEventListener("pointerdown", function (e) {
         e.stopPropagation();
-        if (sel && sel.o === o) return;          // already selected: let the caret land normally
-        selectInPlace(idx, o);                   // no re-render, so the caret lands where clicked
+        if (e.button !== 0) return;
+        if (!(sel && sel.o === o)) selectInPlace(idx, o);
+        var sx = e.clientX, sy = e.clientY, moving = false, meta = pages[idx];
+        var start = local(e, meta), ox = o.x, oy = o.y;
+        function mv(ev) {
+          if (!moving && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+          if (!moving) {
+            moving = true; document.body.classList.add("dragging");
+            var ws = window.getSelection(); if (ws) ws.removeAllRanges();
+          }
+          ev.preventDefault();
+          var p = local(ev, meta);
+          o.x = ox + (p[0] - start[0]); o.y = oy + (p[1] - start[1]);
+          if (o.el) { o.el.style.left = o.x * scale + "px"; o.el.style.top = o.y * scale + "px"; }
+        }
+        function up() {
+          window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
+          document.body.classList.remove("dragging");
+          if (moving) { var nt = o.el && o.el.querySelector(".txt"); if (nt) nt.focus(); }
+        }
+        window.addEventListener("pointermove", mv, { passive:false });
+        window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
       });
       d.style.width = "auto"; d.style.height = "auto";
       d.appendChild(t);
@@ -759,6 +810,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   }
   // Select without rebuilding the page's objects (keeps focus inside a text box being clicked).
   function selectInPlace(idx, o) {
+    if (sel && sel.o !== o && pruneEmpty(sel)) { var pp = sel.page; sel = null; if (pages[pp]) renderObjs(pp); }
     if (sel && sel.page !== idx) { var prev = sel.page; sel = null; if (pages[prev]) renderObjs(prev); }
     var ol = pages[idx].el && pages[idx].el.ol;
     if (ol) Array.prototype.forEach.call(ol.querySelectorAll(".obj.sel"), function (el) {
@@ -801,8 +853,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     return x;
   }
 
-  function pick(idx, o) { sel = { page:idx, o:o }; renderObjs(idx); }
-  function deselect() { if (!sel) return; var p = sel.page; sel = null; if (pages[p]) renderObjs(p); }
+  function pick(idx, o) {
+    if (sel && sel.o !== o && pruneEmpty(sel) && sel.page !== idx && pages[sel.page]) renderObjs(sel.page);
+    sel = { page:idx, o:o }; renderObjs(idx);
+  }
+  function pruneEmpty(s0) {
+    if (!s0 || !s0.o || s0.o.t !== "text" || s0.o.run !== undefined || (s0.o.text || "").trim()) return false;
+    var a = pages[s0.page] && pages[s0.page].objs, i = a ? a.indexOf(s0.o) : -1;
+    if (i < 0) return false;
+    a.splice(i, 1);
+    history = history.filter(function (h) { return h.o !== s0.o; }); undoState();
+    return true;
+  }
+  function deselect() { if (!sel) return; var p = sel.page, s0 = sel; sel = null; pruneEmpty(s0); if (pages[p]) renderObjs(p); }
   function drop(idx, o) {
     var a = pages[idx].objs, i = a.indexOf(o);
     if (i >= 0) a.splice(i, 1);
@@ -895,12 +958,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var p = local(e, meta);
 
     if (tool === "text") {
-      add(idx, { t:"text", x:p[0], y:p[1], w:40, h:+$("fontSize").value * 1.2,
-                 text:"", size:+$("fontSize").value, color:$("inkColor").value });
-      setTimeout(function () {
-        var el = pages[idx].objs[pages[idx].objs.length - 1].el;
-        var t = el && el.querySelector(".txt"); if (t) t.focus();
-      }, 10);
+      var pt = pageTextStyle(meta);
+      var size = pt ? pt.size : +$("fontSize").value;
+      var nt = add(idx, { t:"text", x:p[0], y:p[1] - size * 0.6, w:40, h:size * 1.2, text:"", size:size,
+                 color:inkTouched ? $("inkColor").value : "#16181d", font:pt ? pt.font : "sans", isNew:true });
+      setTimeout(function () { var t = nt.el && nt.el.querySelector(".txt"); if (t) t.focus(); }, 10);
       return;
     }
     if (tool === "sign") {
@@ -971,6 +1033,18 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     add(idx, { t:"image", x:p[0], y:p[1], w:w, h:h, dataUrl:dataUrl, kind:type });
   }
 
+  // The page's body text: most common size and font family (by characters), so added text matches it.
+  function pageTextStyle(meta) {
+    if (!meta.runs || !meta.runs.length) return null;
+    var sizes = {}, fams = {};
+    meta.runs.forEach(function (r) {
+      var k = Math.round(r.h * 2) / 2, n = r.str.length;
+      sizes[k] = (sizes[k] || 0) + n; fams[r.font] = (fams[r.font] || 0) + n;
+    });
+    function top(o) { return Object.keys(o).sort(function (a, b) { return o[b] - o[a]; })[0]; }
+    return { size:Math.max(6, +top(sizes)), font:top(fams) };
+  }
+
   // click-to-edit an existing text run
   function editRun(idx, runIdx) {
     var meta = pages[idx];
@@ -981,7 +1055,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var o = add(idx, { t:"text", run:runIdx, bg:true,
       x:run.x - 1, y:run.yb - run.h, w:run.w + 2, h:run.h * 1.2,
       wo:{ x:run.x - 1, y:run.yb - run.h, w:run.w + 3, h:run.h * 1.25 },
-      text:run.str, size:run.h, color:"#16181d" });
+      text:run.str, size:run.h, color:"#16181d", font:run.font, bold:run.bold, italic:run.italic });
     // hide the original span immediately
     var sp = meta.el.tl.querySelector('[data-run="' + runIdx + '"]');
     if (sp) sp.remove();
@@ -1080,7 +1154,18 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       } catch (e) {}
 
       return PDFLib.PDFDocument.create().then(function (out) {
-        return out.embedFont(PDFLib.StandardFonts.Helvetica).then(function (font) {
+        var SF = PDFLib.StandardFonts, names = {
+          sans:["Helvetica","HelveticaBold","HelveticaOblique","HelveticaBoldOblique"],
+          serif:["TimesRoman","TimesRomanBold","TimesRomanItalic","TimesRomanBoldItalic"],
+          mono:["Courier","CourierBold","CourierOblique","CourierBoldOblique"] }, list = [];
+        Object.keys(names).forEach(function (f) { names[f].forEach(function (n) { list.push(n); }); });
+        return Promise.all(list.map(function (n) { return out.embedFont(SF[n]); })).then(function (embedded) {
+          var font = {};
+          list.forEach(function (n, k) { font[n] = embedded[k]; });
+          font.pick = function (o) {
+            var row = names[o.font] || names.sans;
+            return font[row[(o.bold ? 1 : 0) + (o.italic ? 2 : 0)]];
+          };
           return out.copyPages(src, want.map(function (p) { return p.src; })).then(function (cps) {
             cps.forEach(function (p) { out.addPage(p); });
             var chain = Promise.resolve();
@@ -1098,6 +1183,17 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         });
       });
     });
+  }
+
+  // Standard PDF fonts only cover Western characters: swap common symbols, drop what can't be drawn.
+  var SWAP = { "\u25cf":"\u2022", "\u25cb":"o", "\u25aa":"\u2022", "\u2713":"v", "\u2714":"v", "\u20b9":"Rs.", "\u2212":"-", "\u00a0":" " };
+  function encodable(f, str) {
+    var out = "";
+    for (var ch of String(str)) {
+      var c = SWAP[ch] || ch;
+      try { f.encodeText(c); out += c; } catch (e) { /* not in this font */ }
+    }
+    return out;
   }
 
   function put(out, pg, font, o, rot, pw, ph) {
@@ -1147,11 +1243,13 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         var w = box(o.wo.x, o.wo.y, o.wo.w, o.wo.h, rot, pw, ph);
         pg.drawRectangle({ x:w.x, y:w.y, width:w.w, height:w.h, color:PDFLib.rgb(1,1,1) });
       }
+      var f = font.pick(o);
       (o.text || "").split("\n").forEach(function (ln, i) {
+        ln = encodable(f, ln);
         if (!ln) return;
         var ty = o.y + i * o.size * 1.18 + o.size * 0.95;
         var base = anchor(o.x + 1, ty - o.size, 1, o.size, rot, pw, ph);
-        pg.drawText(ln, { x:base[0], y:base[1], size:o.size, font:font,
+        pg.drawText(ln, { x:base[0], y:base[1], size:o.size, font:f,
                           color:hex(o.color), rotate:PDFLib.degrees(rot) });
       });
     } else if (o.t === "image") {
@@ -1209,7 +1307,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         add(idx, { t:"text", run:run.i, bg:true,
           x:run.x - 1, y:run.yb - run.h, w:run.w + 2, h:run.h * 1.2,
           wo:{ x:run.x - 1, y:run.yb - run.h, w:run.w + 3, h:run.h * 1.25 },
-          text:run.str.split(find).join(repl), size:run.h, color:"#16181d" });
+          text:run.str.split(find).join(repl), size:run.h, color:"#16181d",
+          font:run.font, bold:run.bold, italic:run.italic });
         n++;
       });
     });
@@ -1757,6 +1856,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   })();
 
   $("inkSize").addEventListener("input", function () { $("inkSizeV").textContent = this.value; });
+  // new text is black until the user picks a colour (the default red is meant for annotations)
+  $("inkColor").addEventListener("input", function () { inkTouched = true; });
   $("fontSize").addEventListener("input", function () { $("fontSizeV").textContent = this.value; });
   $("zoom").addEventListener("input", function () {
     $("zoomV").textContent = this.value + "%"; scale = +this.value / 100; draw();
