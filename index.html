@@ -103,6 +103,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .olayer .obj{pointer-events:auto}
 .olayer.catch{cursor:crosshair;pointer-events:auto}
 .obj{position:absolute;cursor:move;touch-action:none}
+.cover{position:absolute;background:#fff;pointer-events:none}
 .obj img{-webkit-user-drag:none;user-select:none}
 body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!important}
 .obj.sel{outline:1.5px solid var(--accent);outline-offset:1px}
@@ -120,6 +121,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .hdl.se{right:-5px;bottom:-5px;cursor:nwse-resize}
 .objbar{position:absolute;top:-34px;left:0;display:flex;gap:4px;background:var(--panel);
   border:1px solid var(--line);border-radius:7px;padding:3px;box-shadow:var(--shadow);white-space:nowrap;z-index:5}
+.objbar .szlabel{align-self:center;font:500 12px var(--font-mono);color:var(--ink-soft);padding:0 2px;min-width:44px;text-align:center}
 .objbar input[type="color"]{width:24px;height:22px;padding:0;border:1px solid var(--line);border-radius:4px;
   background:none;cursor:pointer}
 
@@ -175,6 +177,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .bgrow{margin:8px 0 0}
 .bgrow[hidden]{display:none}
 .sigerr{color:var(--danger);font-size:13px;margin:10px 0 0}
+.picmodal{width:min(560px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+.piclist{flex:1 1 auto;overflow-y:auto;max-height:46vh;min-height:64px;border:1px solid var(--line);border-radius:8px;
+  margin:0 0 10px;padding:6px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
+.picitem{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 8px}
+.picitem .pn{font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);min-width:18px;text-align:right}
+.picitem .pt{width:52px;height:52px;flex:0 0 52px;display:grid;place-items:center;background:#fff;border-radius:4px;overflow:hidden}
+.picitem .pt img{max-width:52px;max-height:52px;transition:transform .15s}
+.picitem .pname{flex:1 1 auto;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.picitem .pops{display:flex;gap:3px}
+.picopts{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 0}
+.picopts label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink-soft);flex:1 1 140px}
+.picopts select{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+.picline{margin-top:6px}
 
 .dropping::after{content:"Drop a PDF to open";position:fixed;inset:0;z-index:70;display:grid;place-items:center;
   font-family:var(--font-display);font-size:20px;background:rgba(47,91,208,.12);
@@ -280,6 +295,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <a href="#how-edit">Edit PDF</a>
     <a href="#how-sign" class="opt">Sign PDF</a>
     <a href="#features" class="opt">Features</a>
+    <a href="#jpg-to-pdf" data-pics>JPG to PDF</a>
     <a href="#faq">FAQ</a>
   </nav>
 
@@ -294,6 +310,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <p class="or">or drop a PDF here &nbsp;·&nbsp;
         <button class="linkbtn" type="button" id="btnBlank">Start with a blank document</button> &nbsp;·&nbsp;
         <button class="linkbtn" type="button" id="btnSample">Try a sample</button></p>
+      <p class="or picline">Have photos or scans? <button class="linkbtn" type="button" data-pics>Convert JPG to PDF</button></p>
     </div>
     <div class="trust"><span>Files stay on your device</span><span>No account needed</span><span>No watermark</span></div>
   </header>
@@ -310,6 +327,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <div class="feat"><h3>Shapes &amp; whiteout</h3><p>Rectangles, ellipses, lines and arrows. White out anything you need hidden.</p></div>
       <div class="feat"><h3>Stamps &amp; images</h3><p>Approved, Paid, Received and more, dated today. Or upload your own stamp, logo or photo.</p></div>
       <div class="feat"><h3>Organise pages</h3><p>Rotate, remove and reorder pages, or append another PDF.</p></div>
+      <div class="feat" id="jpg-to-pdf"><h3>JPG to PDF</h3><p>Turn photos or scans into one PDF: one image per page, in the order you choose. <button class="linkbtn" type="button" data-pics>Convert images</button></p></div>
     </div>
   </section>
 
@@ -369,7 +387,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   <button class="btn" id="btnOpen">Open another</button>
   <button class="btn" id="btnPanel">Find, forms &amp; file</button>
   <button class="btn apply" id="btnSave">Apply changes</button>
-  <input type="file" id="fileOpen" accept="application/pdf" hidden>
+  <input type="file" id="fileOpen" accept="application/pdf,image/jpeg,image/png" multiple hidden>
   <input type="file" id="fileMerge" accept="application/pdf" hidden>
   <input type="file" id="fileImg" accept="image/png,image/jpeg" hidden>
 </div>
@@ -419,6 +437,30 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   <div class="sp"></div>
   <span id="pageInfo"></span>
 </div>
+</div>
+
+<div class="scrim" id="picScrim" hidden>
+  <div class="modal picmodal">
+    <h2 id="picTitle">JPG to PDF</h2>
+    <p id="picHelp">One image per page, in this order. Use the arrows to reorder and ↻ to turn a sideways photo.</p>
+    <div class="piclist" id="picList"></div>
+    <button class="btn sm" type="button" id="picAdd">+ Add images</button>
+    <div class="picopts">
+      <label>Page size
+        <select id="picSize"><option value="a4">A4</option><option value="letter">Letter</option><option value="fit">Same as image</option></select></label>
+      <label>Orientation
+        <select id="picOrient"><option value="auto">Auto</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
+      <label>Margin
+        <select id="picMargin"><option value="0">None</option><option value="20" selected>Small</option><option value="40">Large</option></select></label>
+    </div>
+    <p class="sigerr" id="picErr" hidden></p>
+    <div class="modal-ops">
+      <button class="btn" id="picCancel">Cancel</button>
+      <button class="btn" id="picDownload">Download PDF</button>
+      <button class="btn primary" id="picUse">Open in editor</button>
+    </div>
+    <input type="file" id="filePics" accept="image/jpeg,image/png" multiple hidden>
+  </div>
 </div>
 
 <div class="scrim" id="sigScrim" hidden>
@@ -622,6 +664,43 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     });
   }
 
+  // PDFs (Word exports especially) split a line into many fragments, sometimes mid-word.
+  // Join fragments that sit on the same baseline, at the same size and style, close together.
+  function groupLines(runs) {
+    var lines = [], cur = null;
+    runs.forEach(function (r) {
+      var p = cur && cur.last;
+      var same = p && Math.abs(r.yb - p.yb) < 0.3 * p.h && Math.abs(r.h - p.h) < 0.15 * p.h &&
+                 r.font === p.font && r.bold === p.bold && r.italic === p.italic;
+      var gap = p ? r.x - (p.x + p.w) : 0;
+      var bullet = p && /^[\u25cf\u2022\u25aa\u25cb\u25e6\u25a0\u25a1\u2013\u2014\-\u27a2\u2023\u2043\uf0b7\uf0a7]$/.test(p.str.trim());
+      if (same && !bullet && gap > -0.5 * p.h && gap < 2.2 * p.h) {
+        if (gap > 0.12 * p.h && !/\s$/.test(cur.str) && !/^\s/.test(r.str)) cur.str += " ";
+        cur.str += r.str; cur.ids.push(r.i); cur.w = Math.max(cur.w, r.x + r.w - cur.x); cur.last = r;
+      } else {
+        cur = { ids:[r.i], x:r.x, yb:r.yb, w:r.w, h:r.h, str:r.str, font:r.font, bold:r.bold, italic:r.italic, last:r };
+        lines.push(cur);
+      }
+    });
+    lines.forEach(function (l) { delete l.last; });
+    return lines;
+  }
+  function lineOf(meta, runIdx) {
+    var hit = null;
+    (meta.lines || []).some(function (l) { if (l.ids.indexOf(runIdx) >= 0) { hit = l; return true; } });
+    return hit;
+  }
+  function unhide(idx, o) {
+    var hd = pages[idx] && pages[idx].hidden; if (!hd) return;
+    (o.runs || (o.run !== undefined ? [o.run] : [])).forEach(function (k) { delete hd[k]; });
+  }
+  function textFromLine(l, text) {
+    return { t:"text", run:l.ids[0], runs:l.ids.slice(), bg:true,
+      x:l.x - 1, y:l.yb - l.h, w:l.w + 2, h:l.h * 1.2,
+      wo:{ x:l.x - 1.5, y:l.yb - l.h * 1.02, w:l.w + 3.5, h:l.h * 1.3 },
+      text:text, size:l.h, color:"#16181d", font:l.font, bold:l.bold, italic:l.italic };
+  }
+
   // clickable text runs, positioned over the canvas
   // Which standard font family best matches a PDF font: "serif" (Times), "sans" (Helvetica), "mono" (Courier).
   function fontInfo(pg, tc, fontName) {
@@ -670,6 +749,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       s.dataset.run = i;
       tl.appendChild(s);
     });
+    meta.lines = groupLines(meta.runs);
   }
 
   // ---------------- objects ----------------
@@ -679,6 +759,14 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var ol = meta.el.ol;
     ol.textContent = "";
     ol.classList.toggle("catch", tool !== "text");
+    // white cover where an edited line used to be (same rectangle the download draws)
+    meta.objs.forEach(function (o) {
+      if (o.t !== "text" || !o.wo) return;
+      var c = document.createElement("div"); c.className = "cover";
+      c.style.left = o.wo.x * scale + "px"; c.style.top = o.wo.y * scale + "px";
+      c.style.width = o.wo.w * scale + "px"; c.style.height = o.wo.h * scale + "px";
+      ol.appendChild(c);
+    });
     meta.objs.forEach(function (o) { ol.appendChild(buildObj(meta, idx, o)); });
   }
 
@@ -831,8 +919,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       grip.title = "Drag to move"; grip.style.cursor = "move"; grip.style.touchAction = "none";
       grip.addEventListener("pointerdown", function (e) { e.stopPropagation(); e.preventDefault(); startMove(e, idx, o); });
       b.appendChild(grip);
-      b.appendChild(mini("A-", function () { o.size = Math.max(5, o.size - 1); renderObjs(idx); }));
-      b.appendChild(mini("A+", function () { o.size = Math.min(72, o.size + 1); renderObjs(idx); }));
+      b.appendChild(mini("A-", function () { o.size = Math.max(5, Math.round((o.size - 0.5) * 2) / 2); renderObjs(idx); }));
+      var sz = document.createElement("span"); sz.className = "szlabel"; sz.textContent = (Math.round(o.size * 10) / 10) + " pt";
+      sz.title = "Text size"; b.appendChild(sz);
+      b.appendChild(mini("A+", function () { o.size = Math.min(72, Math.round((o.size + 0.5) * 2) / 2); renderObjs(idx); }));
     } else if (o.lw !== undefined) {
       b.appendChild(mini("−", function () { o.lw = Math.max(1, o.lw - 1); renderObjs(idx); }));
       b.appendChild(mini("+", function () { o.lw = Math.min(20, o.lw + 1); renderObjs(idx); }));
@@ -869,7 +959,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   function drop(idx, o) {
     var a = pages[idx].objs, i = a.indexOf(o);
     if (i >= 0) a.splice(i, 1);
-    if (o.run !== undefined) delete pages[idx].hidden[o.run];
+    unhide(idx, o);
     sel = null;
     history = history.filter(function (h) { return h.o !== o; });
     undoState();
@@ -1048,17 +1138,13 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   // click-to-edit an existing text run
   function editRun(idx, runIdx) {
     var meta = pages[idx];
-    var run = null;
-    meta.runs.some(function (r) { if (r.i === runIdx) { run = r; return true; } });
-    if (!run) return;
-    meta.hidden[runIdx] = true;
-    var o = add(idx, { t:"text", run:runIdx, bg:true,
-      x:run.x - 1, y:run.yb - run.h, w:run.w + 2, h:run.h * 1.2,
-      wo:{ x:run.x - 1, y:run.yb - run.h, w:run.w + 3, h:run.h * 1.25 },
-      text:run.str, size:run.h, color:"#16181d", font:run.font, bold:run.bold, italic:run.italic });
-    // hide the original span immediately
-    var sp = meta.el.tl.querySelector('[data-run="' + runIdx + '"]');
-    if (sp) sp.remove();
+    var line = lineOf(meta, runIdx);
+    if (!line) return;
+    line.ids.forEach(function (k) {
+      meta.hidden[k] = true;
+      var sp = meta.el.tl.querySelector('[data-run="' + k + '"]'); if (sp) sp.remove();
+    });
+    var o = add(idx, textFromLine(line, line.str));
     setTimeout(function () {
       var t = o.el && o.el.querySelector(".txt");
       if (t) { t.focus(); document.execCommand && document.execCommand("selectAll", false, null); }
@@ -1299,16 +1385,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (!find) { say("Type something to find first.", true); return; }
     var n = 0;
     pages.forEach(function (meta, idx) {
-      if (meta.deleted || !meta.runs) return;
-      meta.runs.forEach(function (run) {
-        if (meta.hidden[run.i]) return;
-        if (run.str.indexOf(find) < 0) return;
-        meta.hidden[run.i] = true;
-        add(idx, { t:"text", run:run.i, bg:true,
-          x:run.x - 1, y:run.yb - run.h, w:run.w + 2, h:run.h * 1.2,
-          wo:{ x:run.x - 1, y:run.yb - run.h, w:run.w + 3, h:run.h * 1.25 },
-          text:run.str.split(find).join(repl), size:run.h, color:"#16181d",
-          font:run.font, bold:run.bold, italic:run.italic });
+      if (meta.deleted || !meta.lines) return;
+      meta.lines.forEach(function (line) {
+        if (line.ids.some(function (k) { return meta.hidden[k]; })) return;
+        if (line.str.indexOf(find) < 0) return;
+        line.ids.forEach(function (k) { meta.hidden[k] = true; });
+        add(idx, textFromLine(line, line.str.split(find).join(repl)));
         n++;
       });
     });
@@ -1844,6 +1926,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     sep();
     addGroup("Pages", "pages", [
       { label:"Append another PDF…", id:"btnMerge", action:function () {} },
+      { label:"Add images as pages…", action:function () { openPicDialog("append"); } },
       { label:"Show / hide page list", action:function () { $("shell").classList.toggle("no-rail"); } }
     ]);
     addGroup("Undo", "undo", [{ label:"Undo", action:function () {} }], { id:"btnUndo" });
@@ -1870,8 +1953,194 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var h = history.pop(); if (!h) return;
     var a = pages[h.page].objs, i = a.indexOf(h.o);
     if (i >= 0) a.splice(i, 1);
-    if (h.o.run !== undefined) delete pages[h.page].hidden[h.o.run];
+    unhide(h.page, h.o);
     sel = null; undoState(); draw();
+  });
+
+  // ---------------- JPG / PNG to PDF ----------------
+  var pics = [], picMode = "new";   // picMode: "new" = make a new PDF, "append" = add pages to the open PDF
+
+  // EXIF orientation of a JPEG (1 = upright). Browsers show photos upright, but raw JPEG bytes
+  // placed in a PDF are not rotated, so rotated photos are redrawn upright before embedding.
+  function jpegOrientation(b) {
+    if (b.length < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return 1;
+    var i = 2;
+    while (i + 4 < b.length) {
+      if (b[i] !== 0xFF) return 1;
+      var marker = b[i+1], len = (b[i+2] << 8) | b[i+3];
+      if (marker === 0xE1 && b[i+4] === 0x45 && b[i+5] === 0x78 && b[i+6] === 0x69 && b[i+7] === 0x66) {
+        var t = i + 10, le = b[t] === 0x49;
+        function u16(o) { return le ? b[o] | (b[o+1] << 8) : (b[o] << 8) | b[o+1]; }
+        function u32(o) { return le ? (b[o] | (b[o+1] << 8) | (b[o+2] << 16) | (b[o+3] << 24)) >>> 0 : ((b[o] << 24) | (b[o+1] << 16) | (b[o+2] << 8) | b[o+3]) >>> 0; }
+        var ifd = t + u32(t + 4), n = u16(ifd);
+        for (var k = 0; k < n; k++) { var e = ifd + 2 + k * 12; if (u16(e) === 0x0112) return u16(e + 8) || 1; }
+        return 1;
+      }
+      if (marker === 0xDA) return 1;
+      i += 2 + len;
+    }
+    return 1;
+  }
+
+  function addPics(files) {
+    var list = Array.prototype.filter.call(files || [], function (f) { return /^image\/(jpeg|png)$/i.test(f.type); });
+    var skipped = (files ? files.length : 0) - list.length;
+    if (skipped) picError(skipped + (skipped === 1 ? " file was" : " files were") + " skipped: only JPG and PNG images can be added." +
+      " (iPhone HEIC photos: share them as JPG first.)");
+    return Promise.all(list.map(function (f) {
+      return f.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf), url = URL.createObjectURL(f);
+        return loadImg(url).then(function (im) {
+          return { name:f.name, png:/png/i.test(f.type), bytes:bytes, url:url, img:im,
+                   w:im.naturalWidth, h:im.naturalHeight, exif:/png/i.test(f.type) ? 1 : jpegOrientation(bytes), rot:0 };
+        });
+      })["catch"](function () { picError("\u201c" + f.name + "\u201d could not be read."); return null; });
+    })).then(function (items) {
+      items.forEach(function (it) { if (it) pics.push(it); });
+      paintPics();
+    });
+  }
+
+  function picError(m) { var e = $("picErr"); e.textContent = m || ""; e.hidden = !m; }
+
+  function paintPics() {
+    var box = $("picList"); box.textContent = "";
+    if (!pics.length) {
+      var p = document.createElement("p"); p.className = "empty"; p.style.margin = "10px";
+      p.textContent = "No images yet. Click \u201c+ Add images\u201d or drop JPG/PNG files here."; box.appendChild(p);
+    }
+    pics.forEach(function (it, i) {
+      var row = document.createElement("div"); row.className = "picitem";
+      var n = document.createElement("span"); n.className = "pn"; n.textContent = i + 1; row.appendChild(n);
+      var th = document.createElement("div"); th.className = "pt";
+      var im = document.createElement("img"); im.src = it.url; im.alt = ""; im.style.transform = "rotate(" + it.rot + "deg)";
+      th.appendChild(im); row.appendChild(th);
+      var nm = document.createElement("span"); nm.className = "pname"; nm.textContent = it.name; nm.title = it.name; row.appendChild(nm);
+      var ops = document.createElement("div"); ops.className = "pops";
+      ops.appendChild(ic("\u21bb", "Turn 90\u00b0", function () { it.rot = (it.rot + 90) % 360; paintPics(); }));
+      ops.appendChild(ic("\u2191", "Move up", function () { if (i > 0) { pics.splice(i - 1, 0, pics.splice(i, 1)[0]); paintPics(); } }));
+      ops.appendChild(ic("\u2193", "Move down", function () { if (i < pics.length - 1) { pics.splice(i + 1, 0, pics.splice(i, 1)[0]); paintPics(); } }));
+      ops.appendChild(ic("\u2715", "Remove", function () { URL.revokeObjectURL(it.url); pics.splice(i, 1); paintPics(); }));
+      row.appendChild(ops); box.appendChild(row);
+    });
+    $("picUse").disabled = $("picDownload").disabled = !pics.length;
+  }
+
+  function openPicDialog(mode, files) {
+    if (!PDFLib) { alertBad("The PDF engine did not load. Check your connection and reload."); return; }
+    if (mode === "append" && !pdfDoc) mode = "new";
+    picMode = mode; picError("");
+    pics.forEach(function (it) { URL.revokeObjectURL(it.url); }); pics = [];
+    $("picTitle").textContent = mode === "append" ? "Add images as pages" : "JPG to PDF";
+    $("picUse").textContent = mode === "append" ? "Add pages" : "Open in editor";
+    $("picDownload").hidden = mode === "append";
+    $("picScrim").hidden = false;
+    paintPics();
+    if (files && files.length) addPics(files); else $("filePics").click();
+  }
+  function closePicDialog() {
+    $("picScrim").hidden = true;
+    pics.forEach(function (it) { URL.revokeObjectURL(it.url); }); pics = [];
+  }
+
+  // Bytes ready to embed: the original file when it's already upright (no quality loss),
+  // otherwise redrawn upright (EXIF rotation and/or the user's turn) as a high-quality JPEG/PNG.
+  function picBytes(it) {
+    var turned = it.rot % 360 !== 0, exifRotated = !it.png && it.exif > 1;
+    var w = it.w, h = it.h, side = it.rot === 90 || it.rot === 270;
+    if (!turned && !exifRotated) return Promise.resolve({ bytes:it.bytes, png:it.png, w:w, h:h });
+    var c = document.createElement("canvas");
+    c.width = side ? h : w; c.height = side ? w : h;
+    var x = c.getContext("2d");
+    if (!it.png) { x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); }
+    x.translate(c.width / 2, c.height / 2); x.rotate(it.rot * Math.PI / 180);
+    x.drawImage(it.img, -w / 2, -h / 2, w, h);   // <img> is already shown upright (EXIF applied)
+    return new Promise(function (res, rej) {
+      c.toBlob(function (bl) {
+        if (!bl) { rej(new Error("Could not process " + it.name)); return; }
+        bl.arrayBuffer().then(function (b) { res({ bytes:new Uint8Array(b), png:it.png, w:c.width, h:c.height }); });
+      }, it.png ? "image/png" : "image/jpeg", 0.92);
+    });
+  }
+
+  function picsToPdf() {
+    var size = $("picSize").value, orient = $("picOrient").value, margin = +$("picMargin").value;
+    var SIZES = { a4:[595.28, 841.89], letter:[612, 792] };
+    return PDFLib.PDFDocument.create().then(function (doc) {
+      var chain = Promise.resolve();
+      pics.forEach(function (it) {
+        chain = chain.then(function () { return picBytes(it); }).then(function (pb) {
+          return (pb.png ? doc.embedPng(pb.bytes) : doc.embedJpg(pb.bytes)).then(function (img) {
+            var pw, ph;
+            if (size === "fit") {
+              var k = Math.min(1, 1400 / Math.max(pb.w * 0.75, pb.h * 0.75));   // 96 dpi, capped
+              pw = pb.w * 0.75 * k + 2 * margin; ph = pb.h * 0.75 * k + 2 * margin;
+            } else {
+              var base = SIZES[size] || SIZES.a4, land = orient === "landscape" || (orient === "auto" && pb.w > pb.h);
+              pw = land ? base[1] : base[0]; ph = land ? base[0] : base[1];
+            }
+            var aw = pw - 2 * margin, ah = ph - 2 * margin, s = Math.min(aw / pb.w, ah / pb.h);
+            var dw = pb.w * s, dh = pb.h * s;
+            var page = doc.addPage([pw, ph]);
+            page.drawImage(img, { x:(pw - dw) / 2, y:(ph - dh) / 2, width:dw, height:dh });
+          });
+        });
+      });
+      return chain.then(function () { doc.setTitle("Images"); return doc.save(); });
+    });
+  }
+
+  function deliverPdf(name, bytes) {
+    if (downloads) {
+      return downloads.save({ filename:name, data:new Blob([bytes], { type:"application/pdf" }) })
+        ["catch"](function (err) { if (!err || err.code !== "declined") browserDownload(name, bytes); });
+    }
+    browserDownload(name, bytes);
+    return Promise.resolve();
+  }
+
+  function runPics(action) {
+    if (!pics.length) { picError("Add at least one image."); return; }
+    var btns = [$("picUse"), $("picDownload")];
+    btns.forEach(function (b) { b.disabled = true; });
+    picError(""); say("Making the PDF…");
+    var n = pics.length;
+    picsToPdf().then(function (bytes) {
+      if (action === "download") {
+        return deliverPdf("images.pdf", bytes).then(function () {
+          closePicDialog(); say("Saved images.pdf (" + n + (n === 1 ? " page)." : " pages)."));
+        });
+      }
+      if (picMode === "append") {
+        busy = true;
+        return PDFLib.PDFDocument.load(srcBytes.slice(0), { ignoreEncryption:true }).then(function (a) {
+          return PDFLib.PDFDocument.load(bytes).then(function (c) {
+            return a.copyPages(c, c.getPageIndices()).then(function (ps) { ps.forEach(function (p) { a.addPage(p); }); return a.save(); });
+          });
+        }).then(function (merged) {
+          busy = false; closePicDialog();
+          return loadBytes(new Uint8Array(merged), null, true);
+        }).then(function () { paintFields(); say("Added " + n + (n === 1 ? " image page." : " image pages.")); });
+      }
+      closePicDialog();
+      showEditor(); closePanel();
+      return loadBytes(bytes, "images.pdf", false).then(function () {
+        $("outName").value = "images.pdf"; afterLoad(false);
+        say(n + (n === 1 ? " image" : " images") + " turned into a PDF. Edit, sign or stamp it, then click Apply changes.");
+      });
+    })["catch"](function (e) {
+      busy = false; picError("Could not make the PDF: " + (e.message || e)); say("Could not make the PDF.", true);
+    }).then(function () { btns.forEach(function (b) { b.disabled = !pics.length; }); });
+  }
+
+  $("picAdd").addEventListener("click", function () { $("filePics").click(); });
+  $("filePics").addEventListener("change", function () { var fs = this.files; addPics(Array.prototype.slice.call(fs || [])); this.value = ""; });
+  $("picCancel").addEventListener("click", closePicDialog);
+  $("picScrim").addEventListener("pointerdown", function (e) { if (e.target === this) closePicDialog(); });
+  $("picUse").addEventListener("click", function () { runPics("open"); });
+  $("picDownload").addEventListener("click", function () { runPics("download"); });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-pics]"), function (b) {
+    b.addEventListener("click", function (e) { e.preventDefault(); openPicDialog("new"); });
   });
 
   // ---------------- landing <-> editor ----------------
@@ -1948,9 +2217,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   });
 
   $("fileOpen").addEventListener("change", function () {
-    var f = this.files && this.files[0];
+    var fs = Array.prototype.slice.call(this.files || []);
     this.value = "";
-    openFile(f);
+    if (fs.length && fs.every(function (f) { return /^image\//i.test(f.type); })) {
+      openPicDialog($("app").hidden ? "new" : "append", fs); return;
+    }
+    openFile(fs.filter(function (f) { return /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name); })[0] || fs[0]);
   });
 
   $("fileMerge").addEventListener("change", function () {
@@ -1987,6 +2259,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   ["dragenter","dragover"].forEach(function (e) {
     document.addEventListener(e, function (ev) {
       ev.preventDefault();
+      if (!$("picScrim").hidden) return;                 // the images dialog takes the drop itself
       if ($("app").hidden) $("dropZone").classList.add("hot");
       else document.body.classList.add("dropping");
     });
@@ -1996,9 +2269,13 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   });
   document.addEventListener("drop", function (ev) {
     ev.preventDefault(); document.body.classList.remove("dropping"); $("dropZone").classList.remove("hot");
-    var f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-    if (!f || !/pdf$/i.test(f.type || f.name)) return;
-    openFile(f);
+    var all = Array.prototype.slice.call((ev.dataTransfer && ev.dataTransfer.files) || []);
+    if (!all.length) return;
+    if (!$("picScrim").hidden) { addPics(all); return; }          // dropping more images into the dialog
+    var imgs = all.filter(function (f) { return /^image\//i.test(f.type); });
+    if (imgs.length && imgs.length === all.length) { openPicDialog($("app").hidden ? "new" : "append", imgs); return; }
+    var f = all.filter(function (x) { return /pdf$/i.test(x.type || x.name); })[0];
+    if (f) openFile(f);
   });
 
   document.addEventListener("keydown", function (e) {
@@ -2006,6 +2283,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       closeMenus();
       if (!$("sigScrim").hidden) { closeSig(); return; }
       if (!$("imgScrim").hidden) { closeImgDialog(); return; }
+      if (!$("picScrim").hidden) { closePicDialog(); return; }
     }
     if ($("app").hidden) return;
     if (e.target.matches("input, textarea, select") || e.target.isContentEditable) return;

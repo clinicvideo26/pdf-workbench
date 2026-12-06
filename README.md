@@ -17,6 +17,8 @@ Live: https://pdf-workbench.onrender.com
 - Find and replace across the document
 - Fill form fields (text, checkbox, dropdown), flattened on download
 - Rotate, remove, restore and reorder pages; append another PDF
+- JPG/PNG to PDF: one image per page, reorder and turn images, A4 / Letter / same-as-image pages, margins; download directly or open in the editor. Phone photos are kept upright (EXIF orientation). In the editor, Pages → Add images as pages appends photos to the open PDF
+- Clicking any part of a line edits the whole line (PDFs often split lines into fragments); edited text keeps the original font family, weight and size
 - Download the edited file
 
 ## Run locally
