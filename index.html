@@ -102,7 +102,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .olayer{position:absolute;inset:0;pointer-events:none}
 .olayer .obj{pointer-events:auto}
 .olayer.catch{cursor:crosshair;pointer-events:auto}
-.obj{position:absolute;cursor:move}
+.obj{position:absolute;cursor:move;touch-action:none}
+.obj img{-webkit-user-drag:none;user-select:none}
+body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!important}
 .obj.sel{outline:1.5px solid var(--accent);outline-offset:1px}
 .obj svg{display:block;width:100%;height:100%;overflow:visible}
 .obj img{display:block;width:100%;height:100%}
@@ -164,10 +166,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .siginput{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:10px}
 .sigpreview{height:110px;border:1px dashed var(--line);border-radius:8px;background:#fff;color:#111318;display:grid;place-items:center;
   font-family:'Dancing Script',cursive;font-size:44px;overflow:hidden;white-space:nowrap}
-.sigimg{height:130px;border:1px dashed var(--line);border-radius:8px;margin:10px 0;display:grid;place-items:center;overflow:hidden;
-  background:repeating-conic-gradient(#eef0f3 0 25%,#fff 0 50%) 0 0/16px 16px}
-.sigimg img{max-width:100%;max-height:100%}
+.sigimg{height:170px;border:1px dashed var(--line);border-radius:8px;margin:10px 0;display:flex;align-items:center;justify-content:center;
+  overflow:hidden;padding:6px;background:repeating-conic-gradient(#eef0f3 0 25%,#fff 0 50%) 0 0/16px 16px}
+.sigimg img{display:block;max-width:100%;max-height:156px;width:auto;height:auto;object-fit:contain}
 .chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-soft)}
+.bgrow{margin:8px 0 0}
+.bgrow[hidden]{display:none}
 .sigerr{color:var(--danger);font-size:13px;margin:10px 0 0}
 
 .dropping::after{content:"Drop a PDF to open";position:fixed;inset:0;z-index:70;display:grid;place-items:center;
@@ -434,7 +438,8 @@ button,input,select,textarea{font:inherit;color:inherit}
     <div class="sigpane" data-pane="upload" hidden>
       <button class="btn" type="button" id="sigPick">Choose image (PNG or JPEG)</button>
       <div class="sigimg" id="sigImgBox"><span class="empty">No image chosen</span></div>
-      <label class="chk"><input type="checkbox" id="sigNoBg" checked> Remove white background</label>
+      <label class="chk"><input type="checkbox" id="sigNoBg" checked> Remove background</label>
+      <div class="row bgrow" id="sigBgRow"><label for="sigStrength">Strength</label><input type="range" id="sigStrength" min="1" max="100" value="50"><span class="val" id="sigStrengthV">50</span></div>
     </div>
     <p class="sigerr" id="sigErr" hidden></p>
     <div class="modal-ops">
@@ -443,6 +448,23 @@ button,input,select,textarea{font:inherit;color:inherit}
       <button class="btn primary" id="sigUse">Use signature</button>
     </div>
     <input type="file" id="fileSig" accept="image/png,image/jpeg" hidden>
+  </div>
+</div>
+
+<div class="scrim" id="imgScrim" hidden>
+  <div class="modal">
+    <h2 id="imgTitle">Add a stamp</h2>
+    <p id="imgHelp">Upload a photo or scan of your stamp or seal.</p>
+    <button class="btn" type="button" id="imgPick">Choose image (PNG or JPEG)</button>
+    <div class="sigimg" id="imgBox"><span class="empty">No image chosen</span></div>
+    <label class="chk"><input type="checkbox" id="imgNoBg" checked> Remove background</label>
+    <div class="row bgrow" id="imgBgRow"><label for="imgStrength">Strength</label><input type="range" id="imgStrength" min="1" max="100" value="50"><span class="val" id="imgStrengthV">50</span></div>
+    <p class="hint" style="margin-top:2px">The chequered pattern shows what will be see-through.</p>
+    <p class="sigerr" id="imgErr" hidden></p>
+    <div class="modal-ops">
+      <button class="btn" id="imgCancel">Cancel</button>
+      <button class="btn primary" id="imgUse">Add stamp</button>
+    </div>
     <input type="file" id="fileStamp" accept="image/png,image/jpeg" hidden>
   </div>
 </div>
@@ -656,12 +678,16 @@ button,input,select,textarea{font:inherit;color:inherit}
         o.w = r.width / scale; o.h = r.height / scale;
         d.style.width = "auto"; d.style.height = "auto";
       });
-      t.addEventListener("pointerdown", function (e) { e.stopPropagation(); pick(idx, o); });
+      t.addEventListener("pointerdown", function (e) {
+        e.stopPropagation();
+        if (sel && sel.o === o) return;          // already selected: let the caret land normally
+        selectInPlace(idx, o);                   // no re-render, so the caret lands where clicked
+      });
       d.style.width = "auto"; d.style.height = "auto";
       d.appendChild(t);
     } else if (o.t === "image") {
       var im = document.createElement("img");
-      im.src = o.dataUrl; im.alt = "";
+      im.src = o.dataUrl; im.alt = ""; im.draggable = false;   // stop the browser's own image drag
       d.appendChild(im);
     } else if (o.t === "highlight") {
       d.style.background = o.color; d.style.opacity = ".35";
@@ -707,21 +733,40 @@ button,input,select,textarea{font:inherit;color:inherit}
 
     d.addEventListener("pointerdown", function (e) {
       if (e.target.classList.contains("hdl")) return;
-      pick(idx, o);
       if (o.t === "text" && e.target.classList.contains("txt")) return;
-      startMove(e, idx, o, d);
+      e.preventDefault();
+      e.stopPropagation();                       // the stage handler would see a detached target and deselect
+      if (!(sel && sel.o === o)) pick(idx, o);   // pick() re-renders, so o.el may now be a new node
+      startMove(e, idx, o);
     });
 
-    if (sel && sel.o === o) {
+    if (sel && sel.o === o) decorate(d, idx, o);
+    return d;
+  }
+
+  // selection handles + mini toolbar on an object's element
+  function decorate(d, idx, o) {
+    d.classList.add("sel");
+    {
       ["nw","ne","sw","se"].forEach(function (c) {
         var h = document.createElement("div");
         h.className = "hdl " + c;
-        h.addEventListener("pointerdown", function (e) { e.stopPropagation(); startResize(e, idx, o, d, c); });
+        h.addEventListener("pointerdown", function (e) { e.stopPropagation(); e.preventDefault(); startResize(e, idx, o, c); });
         d.appendChild(h);
       });
       d.appendChild(objBar(idx, o));
     }
-    return d;
+  }
+  // Select without rebuilding the page's objects (keeps focus inside a text box being clicked).
+  function selectInPlace(idx, o) {
+    if (sel && sel.page !== idx) { var prev = sel.page; sel = null; if (pages[prev]) renderObjs(prev); }
+    var ol = pages[idx].el && pages[idx].el.ol;
+    if (ol) Array.prototype.forEach.call(ol.querySelectorAll(".obj.sel"), function (el) {
+      el.classList.remove("sel");
+      Array.prototype.forEach.call(el.querySelectorAll(":scope > .hdl, :scope > .objbar"), function (h) { h.remove(); });
+    });
+    sel = { page:idx, o:o };
+    if (o.el) decorate(o.el, idx, o);
   }
 
   function objBar(idx, o) {
@@ -729,6 +774,11 @@ button,input,select,textarea{font:inherit;color:inherit}
     b.className = "objbar";
     b.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
     if (o.t === "text") {
+      // typing goes into the box, so text boxes are moved with this grip
+      var grip = mini("✥ Move", function () {});
+      grip.title = "Drag to move"; grip.style.cursor = "move"; grip.style.touchAction = "none";
+      grip.addEventListener("pointerdown", function (e) { e.stopPropagation(); e.preventDefault(); startMove(e, idx, o); });
+      b.appendChild(grip);
       b.appendChild(mini("A-", function () { o.size = Math.max(5, o.size - 1); renderObjs(idx); }));
       b.appendChild(mini("A+", function () { o.size = Math.min(72, o.size + 1); renderObjs(idx); }));
     } else if (o.lw !== undefined) {
@@ -779,33 +829,53 @@ button,input,select,textarea{font:inherit;color:inherit}
     return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
   }
 
-  function startMove(e, idx, o, d) {
-    var meta = pages[idx], s = local(e, meta), ox = o.x, oy = o.y;
-    d.setPointerCapture(e.pointerId);
-    function mv(ev) {
-      var p = local(ev, meta);
-      o.x = ox + (p[0] - s[0]); o.y = oy + (p[1] - s[1]);
-      d.style.left = o.x * scale + "px"; d.style.top = o.y * scale + "px";
+  // Drags listen on window, not on the element: renderObjs() replaces object nodes mid-gesture,
+  // and a listener (or pointer capture) on a replaced node silently stops receiving events.
+  function track(onMove, onEnd) {
+    function mv(ev) { ev.preventDefault(); onMove(ev); }
+    function up(ev) {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      document.body.classList.remove("dragging");
+      if (onEnd) onEnd(ev);
     }
-    function up() { d.removeEventListener("pointermove", mv); d.removeEventListener("pointerup", up); }
-    d.addEventListener("pointermove", mv); d.addEventListener("pointerup", up);
+    document.body.classList.add("dragging");
+    window.addEventListener("pointermove", mv, { passive:false });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
 
-  function startResize(e, idx, o, d, corner) {
+  function startMove(e, idx, o) {
+    var meta = pages[idx], s = local(e, meta), ox = o.x, oy = o.y;
+    track(function (ev) {
+      var p = local(ev, meta);
+      o.x = ox + (p[0] - s[0]); o.y = oy + (p[1] - s[1]);
+      if (o.el) { o.el.style.left = o.x * scale + "px"; o.el.style.top = o.y * scale + "px"; }
+    });
+  }
+
+  function startResize(e, idx, o, corner) {
     var meta = pages[idx], s = local(e, meta);
-    var ox = o.x, oy = o.y, ow = o.w, oh = o.h;
-    d.setPointerCapture(e.pointerId);
-    function mv(ev) {
+    var ox = o.x, oy = o.y, ow = o.w, oh = o.h, os = o.size;
+    var lock = o.t === "image";                    // signatures, stamps, images keep their proportions
+    track(function (ev) {
       var p = local(ev, meta), dx = p[0] - s[0], dy = p[1] - s[1];
-      if (corner.indexOf("e") >= 0) o.w = Math.max(4, ow + dx);
-      if (corner.indexOf("s") >= 0) o.h = Math.max(4, oh + dy);
-      if (corner.indexOf("w") >= 0) { o.w = Math.max(4, ow - dx); o.x = ox + (ow - o.w); }
-      if (corner.indexOf("n") >= 0) { o.h = Math.max(4, oh - dy); o.y = oy + (oh - o.h); }
-      if (o.t === "text") o.size = Math.max(5, o.size * (o.h / Math.max(oh, 1)));
+      var w = ow, h = oh;
+      if (corner.indexOf("e") >= 0) w = ow + dx;
+      if (corner.indexOf("w") >= 0) w = ow - dx;
+      if (corner.indexOf("s") >= 0) h = oh + dy;
+      if (corner.indexOf("n") >= 0) h = oh - dy;
+      w = Math.max(8, w); h = Math.max(8, h);
+      if (lock && !ev.shiftKey) {
+        var k = Math.max(w / ow, h / oh); w = Math.max(8, ow * k); h = Math.max(8, oh * k);
+      }
+      o.w = w; o.h = h;
+      o.x = corner.indexOf("w") >= 0 ? ox + (ow - w) : ox;
+      o.y = corner.indexOf("n") >= 0 ? oy + (oh - h) : oy;
+      if (o.t === "text") o.size = Math.max(5, os * (h / Math.max(oh, 1)));
       renderObjs(idx);
-    }
-    function up() { d.removeEventListener("pointermove", mv); d.removeEventListener("pointerup", up); }
-    d.addEventListener("pointermove", mv); d.addEventListener("pointerup", up);
+    });
   }
 
   // stage-level interaction: click existing text, click to place, drag to draw
@@ -1197,33 +1267,102 @@ button,input,select,textarea{font:inherit;color:inherit}
       r.readAsDataURL(f);
     });
   }
-  // Returns {dataUrl (PNG), w, h} in canvas pixels. removeWhite: near-white -> transparent (soft edge).
-  // trim: crop to the visible content. Large images are scaled down to keep the PDF small.
+  // Make the paper transparent and keep the ink. The paper colour is estimated locally (a coarse grid
+  // over the image), so off-white, grey, cream or unevenly lit photos work, not just pure white.
+  // strength 0..100: higher removes more (also faint shadows); lower keeps more of light strokes.
+  function removeBackground(px, W, H, strength) {
+    var cs = Math.max(12, Math.round(Math.max(W, H) / 14));
+    var gx = Math.ceil(W / cs), gy = Math.ceil(H / cs), cells = new Array(gx * gy), i, x, y, cx, cy;
+    function lumAt(o) { return 0.299 * px[o] + 0.587 * px[o+1] + 0.114 * px[o+2]; }
+    // paper in each cell: a light percentile of its pixels (ink is darker than paper)
+    for (cy = 0; cy < gy; cy++) for (cx = 0; cx < gx; cx++) {
+      var x0 = cx * cs, y0 = cy * cs, x1 = Math.min(W, x0 + cs), y1 = Math.min(H, y0 + cs);
+      var step = Math.max(1, Math.floor(Math.sqrt(((x1 - x0) * (y1 - y0)) / 256))), smp = [];
+      for (y = y0; y < y1; y += step) for (x = x0; x < x1; x += step) {
+        var o = (y * W + x) * 4; if (px[o+3] > 16) smp.push(o);
+      }
+      if (!smp.length) { cells[cy * gx + cx] = null; continue; }
+      smp.sort(function (a, b) { return lumAt(a) - lumAt(b); });
+      var pick = smp[Math.min(smp.length - 1, Math.floor(smp.length * 0.85))];
+      cells[cy * gx + cx] = [px[pick], px[pick+1], px[pick+2]];
+    }
+    // dense ink (a big stamp) can fool a single cell: take the lightest neighbour, then smooth
+    function lum3(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
+    var known = cells.filter(Boolean);
+    var fallback = known.length ? known.slice().sort(function (a, b) { return lum3(b) - lum3(a); })[Math.floor(known.length * 0.25)] : [255,255,255];
+    var lit = new Array(cells.length), bg = new Array(cells.length);
+    for (cy = 0; cy < gy; cy++) for (cx = 0; cx < gx; cx++) {
+      var best = null;
+      for (var j = -1; j <= 1; j++) for (var k2 = -1; k2 <= 1; k2++) {
+        var nx = cx + k2, ny = cy + j; if (nx < 0 || ny < 0 || nx >= gx || ny >= gy) continue;
+        var c = cells[ny * gx + nx]; if (c && (!best || lum3(c) > lum3(best))) best = c;
+      }
+      lit[cy * gx + cx] = best || fallback;
+    }
+    for (cy = 0; cy < gy; cy++) for (cx = 0; cx < gx; cx++) {
+      var sr = 0, sg = 0, sb = 0, n = 0;
+      for (var j2 = -1; j2 <= 1; j2++) for (var k3 = -1; k3 <= 1; k3++) {
+        var mx = cx + k3, my = cy + j2; if (mx < 0 || my < 0 || mx >= gx || my >= gy) continue;
+        var q = lit[my * gx + mx]; sr += q[0]; sg += q[1]; sb += q[2]; n++;
+      }
+      bg[cy * gx + cx] = [sr / n, sg / n, sb / n];
+    }
+    // Ink over paper behaves like a filter: photo = paper x ink. Dividing by the local paper colour gives
+    // how much ink covers each pixel (alpha) and the ink's own colour, so soft edges, pen pressure and
+    // faint strokes are kept and the result looks like the original on white paper, not a hard cut-out.
+    // strength sets how much faint grey (paper texture, shadows, noise) is treated as paper.
+    var floor = 0.03 + strength * 0.0022;            // strength 50 -> 0.14
+    for (y = 0; y < H; y++) {
+      var fy = Math.min(gy - 1, Math.max(0, (y + 0.5) / cs - 0.5)), y0i = Math.floor(fy), y1i = Math.min(gy - 1, y0i + 1), ty = fy - y0i;
+      for (x = 0; x < W; x++) {
+        var o2 = (y * W + x) * 4; if (px[o2+3] === 0) continue;
+        var fx = Math.min(gx - 1, Math.max(0, (x + 0.5) / cs - 0.5)), x0i = Math.floor(fx), x1i = Math.min(gx - 1, x0i + 1), tx = fx - x0i;
+        var a = bg[y0i * gx + x0i], b = bg[y0i * gx + x1i], c2 = bg[y1i * gx + x0i], d2 = bg[y1i * gx + x1i];
+        var br = (a[0] * (1 - tx) + b[0] * tx) * (1 - ty) + (c2[0] * (1 - tx) + d2[0] * tx) * ty;
+        var bgc = (a[1] * (1 - tx) + b[1] * tx) * (1 - ty) + (c2[1] * (1 - tx) + d2[1] * tx) * ty;
+        var bb = (a[2] * (1 - tx) + b[2] * tx) * (1 - ty) + (c2[2] * (1 - tx) + d2[2] * tx) * ty;
+        var nr = Math.min(1, px[o2] / Math.max(1, br)), ng = Math.min(1, px[o2+1] / Math.max(1, bgc)), nb = Math.min(1, px[o2+2] / Math.max(1, bb));
+        var cover = 1 - Math.min(nr, ng, nb);         // 0 = bare paper, 1 = solid ink
+        if (cover <= floor) { px[o2+3] = 0; continue; }
+        // fade out only the faint end; strong ink keeps its real density
+        var e = Math.min(1, (cover - floor) / floor), keep = e * e * (3 - 2 * e);
+        px[o2]   = Math.round(255 * Math.max(0, 1 - (1 - nr) / cover));
+        px[o2+1] = Math.round(255 * Math.max(0, 1 - (1 - ng) / cover));
+        px[o2+2] = Math.round(255 * Math.max(0, 1 - (1 - nb) / cover));
+        px[o2+3] = Math.round(px[o2+3] * cover * keep);
+      }
+    }
+  }
+
+  // Returns {dataUrl (PNG), w, h} in canvas pixels, or null if nothing is left visible.
+  // opts.removeBg: 0 = off, 1..100 = strength. opts.trim: crop to the visible content.
+  // opts.max: longest side in pixels (smaller for previews). Large images are scaled down.
   function processImage(src, opts) {
     opts = opts || {};
+    if (opts.removeWhite && !opts.removeBg) opts.removeBg = 50;
     return loadImg(src).then(function (im) {
-      var max = 1400, k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+      var max = opts.max || 2000, k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
       var W = Math.max(1, Math.round(im.naturalWidth * k)), H = Math.max(1, Math.round(im.naturalHeight * k));
       var c = document.createElement("canvas"); c.width = W; c.height = H;
       var x = c.getContext("2d"); x.drawImage(im, 0, 0, W, H);
-      if (!opts.removeWhite && !opts.trim) return { dataUrl:c.toDataURL("image/png"), w:W, h:H };
-      var d = x.getImageData(0, 0, W, H), px = d.data, i;
-      if (opts.removeWhite) {
-        for (i = 0; i < px.length; i += 4) {
-          var lum = 0.299 * px[i] + 0.587 * px[i+1] + 0.114 * px[i+2];
-          if (lum >= 235) px[i+3] = 0;
-          else if (lum > 190) px[i+3] = Math.round(px[i+3] * (235 - lum) / 45);
-        }
-        x.putImageData(d, 0, 0);
-      }
+      if (!opts.removeBg && !opts.trim) return { dataUrl:c.toDataURL("image/png"), w:W, h:H };
+      var d = x.getImageData(0, 0, W, H), px = d.data;
+      if (opts.removeBg) { removeBackground(px, W, H, opts.removeBg); x.putImageData(d, 0, 0); }
       if (!opts.trim) return { dataUrl:c.toDataURL("image/png"), w:W, h:H };
-      var x0 = W, y0 = H, x1 = -1, y1 = -1, yy, xx;
+      // crop to the content; rows/columns with only a stray speck or two don't count
+      var rows = new Uint32Array(H), cols = new Uint32Array(W), yy, xx, any = false;
       for (yy = 0; yy < H; yy++) for (xx = 0; xx < W; xx++) {
-        if (px[(yy * W + xx) * 4 + 3] > 12) {
-          if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
-        }
+        if (px[(yy * W + xx) * 4 + 3] > 12) { rows[yy]++; cols[xx]++; any = true; }
       }
-      if (x1 < 0) return null; // nothing visible
+      if (!any) return null; // nothing visible
+      var minR = opts.removeBg ? Math.max(2, Math.round(W * 0.004)) : 1;
+      var minC = opts.removeBg ? Math.max(2, Math.round(H * 0.004)) : 1;
+      var y0 = 0, y1 = H - 1, x0 = 0, x1 = W - 1;
+      while (y0 < H && rows[y0] < minR) y0++;
+      while (y1 > y0 && rows[y1] < minR) y1--;
+      while (x0 < W && cols[x0] < minC) x0++;
+      while (x1 > x0 && cols[x1] < minC) x1--;
+      if (y0 >= H || x0 >= W) return null;
       var pad = 6; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
       x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
       var cw = x1 - x0 + 1, ch = y1 - y0 + 1;
@@ -1232,6 +1371,33 @@ button,input,select,textarea{font:inherit;color:inherit}
       return { dataUrl:o.toDataURL("image/png"), w:cw, h:ch };
     });
   }
+  // Live preview for an uploaded image with a "Remove background" switch and a strength slider.
+  function makeCleaner(box, chk, rng, val, row, emptyText) {
+    var src = null, token = 0, timer = null;
+    function strength() { return chk.checked ? Math.max(1, +rng.value) : 0; }
+    function render() {
+      row.hidden = !chk.checked; val.textContent = rng.value;
+      if (!src) { box.innerHTML = '<span class="empty">' + esc(emptyText) + '</span>'; return; }
+      var my = ++token;
+      processImage(src, { max:640, removeBg:strength(), trim:true }).then(function (img) {
+        if (my !== token) return;
+        box.textContent = "";
+        if (!img) { box.innerHTML = '<span class="empty">Nothing left. Lower the strength.</span>'; return; }
+        var im = document.createElement("img"); im.src = img.dataUrl; im.alt = "Preview"; box.appendChild(im);
+      })["catch"](function () { box.innerHTML = '<span class="empty">That image could not be read.</span>'; });
+    }
+    chk.addEventListener("change", render);
+    rng.addEventListener("input", function () { val.textContent = rng.value; clearTimeout(timer); timer = setTimeout(render, 90); });
+    render();
+    return {
+      set:function (u) { src = u; render(); },
+      get:function () { return src; },
+      reset:function (on) { src = null; chk.checked = on; rng.value = 50; render(); },
+      strength:strength,
+      result:function () { return processImage(src, { removeBg:strength(), trim:true }); }
+    };
+  }
+
   // Fit an image of w x h pixels into a target width (PDF points), capping the height.
   function fitSize(w, h, targetW, maxH) {
     var ow = targetW, oh = targetW * h / w;
@@ -1271,7 +1437,8 @@ button,input,select,textarea{font:inherit;color:inherit}
   }
 
   // ---------------- signature ----------------
-  var sigOn = false, sigInk = false, sigTab = "draw", sigUpload = null;
+  var sigOn = false, sigInk = false, sigTab = "draw";
+  var sigClean = makeCleaner($("sigImgBox"), $("sigNoBg"), $("sigStrength"), $("sigStrengthV"), $("sigBgRow"), "No image chosen");
   function sigError(m) { var e = $("sigErr"); e.textContent = m || ""; e.hidden = !m; }
   function resetPad() {
     var c = $("sigpad");
@@ -1291,7 +1458,7 @@ button,input,select,textarea{font:inherit;color:inherit}
     });
     if (t === "draw") resetPad();
     if (t === "type") setTimeout(function () { $("sigText").focus(); }, 20);
-    if (t === "upload" && !sigUpload) $("fileSig").click();
+    if (t === "upload" && !sigClean.get()) $("fileSig").click();
   }
   function openSig(tab) {
     $("sigScrim").hidden = false;
@@ -1323,11 +1490,11 @@ button,input,select,textarea{font:inherit;color:inherit}
       if (!t) { sigError("Type your name first."); return; }
       job = typedSignature(t);
     } else {
-      if (!sigUpload) { sigError("Choose an image of your signature first."); return; }
-      job = processImage(sigUpload, { removeWhite:$("sigNoBg").checked, trim:true });
+      if (!sigClean.get()) { sigError("Choose an image of your signature first."); return; }
+      job = sigClean.result();
     }
     job.then(function (img) {
-      if (!img) { sigError("Nothing visible in that image. Try unticking \"Remove white background\"."); return; }
+      if (!img) { sigError("Nothing visible in that image. Lower the strength or untick \"Remove background\"."); return; }
       signature = img;
       $("sigScrim").hidden = true;
       placeOnView(img, 170, 70, "Signature");
@@ -1357,17 +1524,13 @@ button,input,select,textarea{font:inherit;color:inherit}
       var f = this.files && this.files[0]; this.value = "";
       if (!f) return;
       if (!/^image\/(png|jpeg)$/i.test(f.type)) { sigError("Please choose a PNG or JPEG image."); return; }
-      readFile(f).then(function (u) {
-        sigUpload = u; sigError("");
-        var box = $("sigImgBox"); box.textContent = "";
-        var im = document.createElement("img"); im.src = u; im.alt = "Signature preview"; box.appendChild(im);
-      })["catch"](function (e) { sigError(e.message); });
+      readFile(f).then(function (u) { sigError(""); sigClean.set(u); })["catch"](function (e) { sigError(e.message); });
     });
     $("sigClear").addEventListener("click", function () {
       sigError("");
       if (sigTab === "draw") resetPad();
       else if (sigTab === "type") { $("sigText").value = ""; $("sigTypePreview").textContent = "Your name"; }
-      else { sigUpload = null; $("sigImgBox").innerHTML = '<span class="empty">No image chosen</span>'; }
+      else sigClean.reset(true);
     });
     $("sigCancel").addEventListener("click", closeSig);
     $("sigScrim").addEventListener("pointerdown", function (e) { if (e.target === this) closeSig(); });
@@ -1412,16 +1575,54 @@ button,input,select,textarea{font:inherit;color:inherit}
     stamp = { dataUrl:img.dataUrl, type:"png", w:img.w, h:img.h };
     placeOnView(img, 150, 90, s.label + " stamp");
   }
+  // Upload dialog for stamps (background removal on by default) and images (off by default).
+  var imgMode = "stamp", imgFile = null;
+  var imgClean = makeCleaner($("imgBox"), $("imgNoBg"), $("imgStrength"), $("imgStrengthV"), $("imgBgRow"), "No image chosen");
+  function imgError(m) { var e = $("imgErr"); e.textContent = m || ""; e.hidden = !m; }
+  function openImgDialog(mode) {
+    if (!pdfDoc) { say("Open a PDF first.", true); return; }
+    imgMode = mode; imgFile = null; imgError("");
+    $("imgTitle").textContent = mode === "stamp" ? "Add a stamp" : "Add an image";
+    $("imgHelp").textContent = mode === "stamp"
+      ? "Upload a photo or scan of your stamp or seal. The background is removed so only the stamp shows."
+      : "Upload a logo or photo. Tick \u201cRemove background\u201d to make a plain background see-through.";
+    $("imgUse").textContent = mode === "stamp" ? "Add stamp" : "Add image";
+    imgClean.reset(mode === "stamp");
+    $("imgScrim").hidden = false;
+    $("fileStamp").click();
+  }
+  function closeImgDialog() { $("imgScrim").hidden = true; }
+  $("imgPick").addEventListener("click", function () { $("fileStamp").click(); });
   $("fileStamp").addEventListener("change", function () {
     var f = this.files && this.files[0]; this.value = "";
     if (!f) return;
-    if (!/^image\/(png|jpeg)$/i.test(f.type)) { say("Please choose a PNG or JPEG image.", true); return; }
-    readFile(f).then(function (u) { return processImage(u, { removeWhite:true, trim:true }); })
-      .then(function (img) {
-        if (!img) { say("Nothing visible in that image after removing the white background. Use Images instead.", true); return; }
-        stamp = { dataUrl:img.dataUrl, type:"png", w:img.w, h:img.h };
-        placeOnView(img, 140, 140, "Stamp");
-      })["catch"](function (e) { say(e.message || String(e), true); });
+    if (!/^image\/(png|jpeg)$/i.test(f.type)) { imgError("Please choose a PNG or JPEG image."); return; }
+    imgFile = f;
+    readFile(f).then(function (u) { imgError(""); imgClean.set(u); })["catch"](function (e) { imgError(e.message); });
+  });
+  $("imgCancel").addEventListener("click", closeImgDialog);
+  $("imgScrim").addEventListener("pointerdown", function (e) { if (e.target === this) closeImgDialog(); });
+  $("imgUse").addEventListener("click", function () {
+    var src = imgClean.get();
+    if (!src) { imgError("Choose an image first."); return; }
+    var label = imgMode === "stamp" ? "Stamp" : "Image";
+    var tw = imgMode === "stamp" ? 140 : 180, mh = imgMode === "stamp" ? 140 : 220;
+    if (!imgClean.strength()) {
+      // no background removal: keep the original file (smaller, and JPEGs stay JPEG)
+      var type = imgFile && /png/i.test(imgFile.type) ? "png" : "jpg";
+      loadImg(src).then(function (im) {
+        stamp = { dataUrl:src, type:type, w:im.naturalWidth, h:im.naturalHeight };
+        closeImgDialog();
+        placeOnView({ dataUrl:src, w:im.naturalWidth, h:im.naturalHeight }, tw, mh, label, type);
+      })["catch"](function (e) { imgError(e.message); });
+      return;
+    }
+    imgClean.result().then(function (img) {
+      if (!img) { imgError("Nothing left after removing the background. Lower the strength."); return; }
+      stamp = { dataUrl:img.dataUrl, type:"png", w:img.w, h:img.h };
+      closeImgDialog();
+      placeOnView(img, tw, mh, label);
+    })["catch"](function (e) { imgError(e.message || String(e)); });
   });
 
   // ---------------- wiring ----------------
@@ -1526,7 +1727,7 @@ button,input,select,textarea{font:inherit;color:inherit}
     ]);
     addGroup("Forms", "forms", [{ label:"Fill form fields", action:function () { openPanel("grpForms"); } }]);
     addGroup("Images", "image", [
-      { label:"Upload image…", action:function () { if (!pdfDoc) return; $("fileImg").click(); } },
+      { label:"Upload image…", action:function () { openImgDialog("image"); } },
       { tool:"image", label:"Click to place last image again" }
     ]);
     addGroup("Sign", "sign", [
@@ -1537,7 +1738,7 @@ button,input,select,textarea{font:inherit;color:inherit}
     ]);
     addGroup("Stamp", "stamp", STAMPS.map(function (st) {
       return { label:st.label, action:function () { addPresetStamp(st); } };
-    }).concat([{ label:"Upload stamp image…", action:function () { if (!pdfDoc) return; $("fileStamp").click(); } }]));
+    }).concat([{ label:"Upload stamp image…", action:function () { openImgDialog("stamp"); } }]));
     addGroup("Whiteout", "whiteout", [{ tool:"whiteout" }]);
     addGroup("Annotate", "annotate", [{ tool:"highlight" }, { tool:"underline" }, { tool:"strike" }, { tool:"draw" }]);
     addGroup("Shapes", "shapes", [{ tool:"rect" }, { tool:"ellipse" }, { tool:"line" }, { tool:"arrow" }]);
@@ -1700,7 +1901,11 @@ button,input,select,textarea{font:inherit;color:inherit}
   });
 
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { closeMenus(); if (!$("sigScrim").hidden) { closeSig(); return; } }
+    if (e.key === "Escape") {
+      closeMenus();
+      if (!$("sigScrim").hidden) { closeSig(); return; }
+      if (!$("imgScrim").hidden) { closeImgDialog(); return; }
+    }
     if ($("app").hidden) return;
     if (e.target.matches("input, textarea, select") || e.target.isContentEditable) return;
     if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); $("btnUndo").click(); }
