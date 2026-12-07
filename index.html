@@ -1081,6 +1081,14 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     }
     var p = local(e, meta);
 
+    // A scanned page has no text to click until it has been read. Clicking it used
+    // to drop an empty text box on the picture, which looked like "editing doesn't work".
+    if (tool === "text" && meta.bigImage === true && !meta.ocr && !hasText(meta)) {
+      if (ocrRunning) say("Still reading the text on this page… one moment, then click the line you want to change.");
+      else { ocrDismissed = false; runOcr([idx]); }
+      return;
+    }
+
     if (tool === "text") {
       var pt = pageTextStyle(meta);
       var size = pt ? pt.size : +$("fontSize").value;
@@ -2339,7 +2347,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       showEditor(); closePanel();
       return loadBytes(bytes, "images.pdf", false).then(function () {
         $("outName").value = "images.pdf"; afterLoad(false);
-        say(n + (n === 1 ? " image" : " images") + " turned into a PDF. Edit, sign or stamp it, then click Apply changes.");
+        say(n + (n === 1 ? " image" : " images") + " turned into a PDF. Reading the text so you can edit it…");
+        // The user opened photos in the editor to change them: read the text now rather
+        // than waiting for them to find the "Make text editable" button.
+        return scannedPages().then(function (list) { if (list.length) runOcr(list); });
       });
     })["catch"](function (e) {
       busy = false; picError("Could not make the PDF: " + (e.message || e)); say("Could not make the PDF.", true);
