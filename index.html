@@ -121,6 +121,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .hdl.se{right:-5px;bottom:-5px;cursor:nwse-resize}
 .objbar{position:absolute;top:-34px;left:0;display:flex;gap:4px;background:var(--panel);
   border:1px solid var(--line);border-radius:7px;padding:3px;box-shadow:var(--shadow);white-space:nowrap;z-index:5}
+.objbar.below{top:auto;bottom:-38px}
+.objbar .bargrip{align-self:stretch;display:flex;align-items:center;padding:0 5px;cursor:grab;color:var(--ink-soft);
+  font:700 13px/1 var(--font-mono);letter-spacing:-2px;touch-action:none;user-select:none;border-radius:4px}
+.objbar .bargrip:hover{background:var(--accent-wash);color:var(--accent)}
 .objbar .btn.on{background:var(--accent-wash);border-color:var(--accent);color:var(--accent)}
 .objbar .szlabel{align-self:center;font:500 12px var(--font-mono);color:var(--ink-soft);padding:0 2px;min-width:44px;text-align:center}
 .objbar input[type="color"]{width:24px;height:22px;padding:0;border:1px solid var(--line);border-radius:4px;
@@ -946,10 +950,30 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (o.el) decorate(o.el, idx, o);
   }
 
+  var barOff = { x:0, y:0 }, barBelow = false;
   function objBar(idx, o) {
     var b = document.createElement("div");
     b.className = "objbar";
     b.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+    // The bar itself can be dragged out of the way (or flipped below the box) so it never hides
+    // the lines around the selection. The chosen spot is kept for the rest of the session.
+    var g = document.createElement("span");
+    g.className = "bargrip"; g.textContent = "⋮⋮"; g.title = "Drag this toolbar out of the way (double-click to reset)";
+    g.addEventListener("pointerdown", function (e) {
+      e.stopPropagation(); e.preventDefault();
+      var sx = e.clientX - barOff.x, sy = e.clientY - barOff.y;
+      document.body.classList.add("dragging");
+      track(function (ev) {
+        barOff.x = ev.clientX - sx; barOff.y = ev.clientY - sy;
+        b.style.transform = "translate(" + barOff.x + "px," + barOff.y + "px)";
+      });
+    });
+    g.addEventListener("dblclick", function (e) { e.stopPropagation(); barOff.x = 0; barOff.y = 0; b.style.transform = ""; });
+    b.appendChild(g);
+    var flip = mini(barBelow ? "▲" : "▼", function () { barBelow = !barBelow; barOff.x = 0; barOff.y = 0; renderObjs(idx); });
+    flip.title = barBelow ? "Show toolbar above the box" : "Show toolbar below the box";
+    if (barBelow) b.classList.add("below");
+    if (barOff.x || barOff.y) b.style.transform = "translate(" + barOff.x + "px," + barOff.y + "px)";
     if (o.t === "text") {
       // typing goes into the box, so text boxes are moved with this grip
       var grip = mini("✥ Move", function () {});
@@ -979,6 +1003,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       b.appendChild(c);
     }
     b.appendChild(mini("Delete", function () { drop(idx, o); }));
+    b.appendChild(flip);
     return b;
   }
   function mini(label, fn) {
