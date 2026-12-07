@@ -1,0 +1,1125 @@
+/* PDF Workbench: Create
+   Company profile, letterheads (built-in designs or the company's own), letters, and GST invoices,
+   quotations and proforma invoices. Everything is generated in the browser with pdf-lib and saved
+   only in this browser (localStorage). Loaded on demand by index.html, which provides window.PW. */
+(function () {
+  "use strict";
+
+  var A4 = [595.28, 841.89];
+  var STATES = [
+    ["01","Jammu and Kashmir"],["02","Himachal Pradesh"],["03","Punjab"],["04","Chandigarh"],["05","Uttarakhand"],
+    ["06","Haryana"],["07","Delhi"],["08","Rajasthan"],["09","Uttar Pradesh"],["10","Bihar"],["11","Sikkim"],
+    ["12","Arunachal Pradesh"],["13","Nagaland"],["14","Manipur"],["15","Mizoram"],["16","Tripura"],["17","Meghalaya"],
+    ["18","Assam"],["19","West Bengal"],["20","Jharkhand"],["21","Odisha"],["22","Chhattisgarh"],["23","Madhya Pradesh"],
+    ["24","Gujarat"],["26","Dadra and Nagar Haveli and Daman and Diu"],["27","Maharashtra"],["29","Karnataka"],["30","Goa"],
+    ["31","Lakshadweep"],["32","Kerala"],["33","Tamil Nadu"],["34","Puducherry"],["35","Andaman and Nicobar Islands"],
+    ["36","Telangana"],["37","Andhra Pradesh"],["38","Ladakh"],["97","Other Territory"],["96","Outside India (export)"]
+  ];
+  var GST_RATES = [0, 0.25, 3, 5, 18, 40];
+  var DESIGNS = [
+    { id:"classic", name:"Classic" }, { id:"modern", name:"Modern" }, { id:"band", name:"Bold band" },
+    { id:"sidebar", name:"Side strip" }, { id:"minimal", name:"Minimal" }, { id:"elegant", name:"Elegant" }
+  ];
+  var DOC_TYPES = {
+    invoice:   { title:"TAX INVOICE",      prefix:"INV", dueLabel:"Due date",     terms:"Payment due within 15 days of the invoice date.\nPlease quote the invoice number with your payment." },
+    quotation: { title:"QUOTATION",        prefix:"QTN", dueLabel:"Valid until",  terms:"Prices are valid until the date shown.\nGST extra as applicable. Delivery within 7 days of confirmed order." },
+    proforma:  { title:"PROFORMA INVOICE", prefix:"PI",  dueLabel:"Valid until",  terms:"This is a proforma invoice, not a tax invoice.\nGoods will be dispatched on receipt of payment." }
+  };
+
+  // ---------------- small helpers ----------------
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === "text") e.textContent = attrs[k];
+      else if (k === "html") e.innerHTML = attrs[k];
+      else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] !== null && attrs[k] !== undefined && attrs[k] !== false) e.setAttribute(k, attrs[k] === true ? "" : attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return e;
+  }
+  var store = {
+    get:function (k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set:function (k, v) {
+      try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+      catch (e) { status("Your browser's storage is full, so this change wasn't saved. Use smaller images.", true); return false; }
+    }
+  };
+  function today() { var d = new Date(); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+  function addDays(iso, n) { var d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function fmtDate(iso) {
+    if (!iso) return "";
+    var d = new Date(iso + "T00:00:00"); if (isNaN(d)) return iso;
+    return pad2(d.getDate()) + " " + ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()] + " " + d.getFullYear();
+  }
+  function fy(iso) {
+    var d = new Date((iso || today()) + "T00:00:00"), y = d.getFullYear();
+    if (d.getMonth() < 3) y--;
+    return y + "-" + String(y + 1).slice(2);
+  }
+  function stateName(code) { for (var i = 0; i < STATES.length; i++) if (STATES[i][0] === code) return STATES[i][1]; return ""; }
+  function num(v) { var n = parseFloat(String(v).replace(/,/g, "")); return isFinite(n) ? n : 0; }
+  function money(n) {
+    var neg = n < 0; n = Math.abs(n);
+    var s = n.toFixed(2), parts = s.split("."), x = parts[0];
+    var last3 = x.slice(-3), rest = x.slice(0, -3);
+    if (rest) last3 = "," + last3;
+    rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+    return (neg ? "-" : "") + rest + last3 + "." + parts[1];
+  }
+  // Indian numbering in words: lakh and crore
+  function inWords(amount) {
+    var ones = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen",
+                "Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
+    var tens = ["","","Twenty","Thirty","Forty","Fifty","Sixty","Seventy","Eighty","Ninety"];
+    function two(n) { return n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? " " + ones[n % 10] : ""); }
+    function three(n) { var h = Math.floor(n / 100), r = n % 100; return (h ? ones[h] + " Hundred" + (r ? " " : "") : "") + (r ? two(r) : ""); }
+    function words(n) {
+      if (n === 0) return "Zero";
+      var out = [], crore = Math.floor(n / 1e7); n %= 1e7;
+      var lakh = Math.floor(n / 1e5); n %= 1e5;
+      var thou = Math.floor(n / 1e3); n %= 1e3;
+      if (crore) out.push(words(crore) + " Crore");
+      if (lakh) out.push(two(lakh) + " Lakh");
+      if (thou) out.push(two(thou) + " Thousand");
+      if (n) out.push(three(n));
+      return out.join(" ");
+    }
+    amount = Math.round(amount * 100) / 100;
+    var r = Math.floor(amount), p = Math.round((amount - r) * 100);
+    return "Indian Rupees " + words(r) + (p ? " and " + two(p) + " Paise" : "") + " Only";
+  }
+  function hexRgb(h) {
+    h = (h || "#0f7b5f").replace("#", "");
+    if (h.length === 3) h = h.split("").map(function (c) { return c + c; }).join("");
+    var n = parseInt(h, 16);
+    return PDFLib.rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+  }
+  function tint(h, t) {   // mix a colour with white (t = 0..1 white share)
+    h = (h || "#0f7b5f").replace("#", ""); var n = parseInt(h, 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    return PDFLib.rgb((r + (255 - r) * t) / 255, (g + (255 - g) * t) / 255, (b + (255 - b) * t) / 255);
+  }
+  var GREY = null, INK = null, LINE = null;
+  function debounce(fn, ms) { var t = 0; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
+  function dataUrlBytes(u) {
+    var b64 = u.split(",")[1], bin = atob(b64), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bytesB64(bytes) {
+    var s = "", CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(s);
+  }
+
+  // ---------------- state ----------------
+  var DEFAULT_PROFILE = {
+    name:"", tagline:"", address:"", state:"", phone:"", email:"", website:"", gstin:"", pan:"", cin:"",
+    color:"#0f7b5f", design:"modern", logo:null, signature:null, stamp:null, signName:"", signTitle:"Authorised Signatory",
+    bankName:"", bankAcName:"", bankAc:"", bankIfsc:"", bankBranch:"", upi:"", custom:null, customTop:140, customBottom:80,
+    allPages:true
+  };
+  var profile = Object.assign({}, DEFAULT_PROFILE, store.get("pw.profile", {}));
+  var letter = Object.assign({ date:today(), ref:"", to:"", subject:"", body:"", closing:"Yours sincerely,", sign:true, stamp:false },
+                             store.get("pw.letter", {}));
+  var clients = store.get("pw.clients", []);
+  var counters = store.get("pw.counters", {});
+  var inv = store.get("pw.invoice", null) || newInvoice("invoice");
+  var tab = "invoice", lhMode = "blank", libs = null, fonts = null, lastBytes = null, lastName = "", genToken = 0;
+  var applySrc = null;   // PDF chosen for "Add letterhead to a PDF"
+
+  function nextNumber(type, date) {
+    var t = DOC_TYPES[type], key = type + ":" + fy(date);
+    return t.prefix + "/" + fy(date) + "/" + String((counters[key] || 0) + 1).padStart(3, "0");
+  }
+  function newInvoice(type) {
+    var d = today();
+    return { type:type, number:nextNumber(type, d), autoNumber:true, date:d, due:addDays(d, type === "invoice" ? 15 : 30),
+      client:{ name:"", address:"", gstin:"", state:"", phone:"" }, place:"",
+      items:[{ desc:"", hsn:"", qty:1, unit:"Nos", rate:0, gst:18 }], discount:0,
+      notes:"", terms:DOC_TYPES[type].terms, format:"modern", showBank:true, showUpi:false, showSign:true, showStamp:true, ref:"" };
+  }
+  function saveProfile() { store.set("pw.profile", profile); }
+  function saveInv() { store.set("pw.invoice", inv); }
+  function saveLetter() { store.set("pw.letter", letter); }
+
+  // ---------------- libraries (fontkit + Unicode font for ₹, QR codes) ----------------
+  function loadScript(src) {
+    return new Promise(function (ok, bad) {
+      var s = document.createElement("script"); s.src = src; s.onload = ok;
+      s.onerror = function () { bad(new Error("Could not load " + src)); }; document.head.appendChild(s);
+    });
+  }
+  function loadLibs() {
+    if (libs) return libs;
+    libs = Promise.all([
+      window.fontkit ? null : loadScript("vendor/fontkit.min.js"),
+      window.qrcode ? null : loadScript("vendor/qrcode.js"),
+      fetch("vendor/fonts/NotoSans-400Regular.ttf").then(function (r) { return r.arrayBuffer(); }),
+      fetch("vendor/fonts/NotoSans-700Bold.ttf").then(function (r) { return r.arrayBuffer(); })
+    ]).then(function (r) {
+      fonts = { regular:new Uint8Array(r[2]), bold:new Uint8Array(r[3]) };
+      GREY = PDFLib.rgb(0.38, 0.4, 0.45); INK = PDFLib.rgb(0.1, 0.11, 0.14); LINE = PDFLib.rgb(0.82, 0.84, 0.82);
+    })["catch"](function (e) { libs = null; throw e; });
+    return libs;
+  }
+
+  // A document with our fonts embedded. Times is used only for the Elegant letterhead's name.
+  function newDoc() {
+    return PDFLib.PDFDocument.create().then(function (doc) {
+      doc.registerFontkit(window.fontkit);
+      return Promise.all([
+        doc.embedFont(fonts.regular, { subset:true }), doc.embedFont(fonts.bold, { subset:true }),
+        doc.embedFont(PDFLib.StandardFonts.TimesRomanBold), doc.embedFont(PDFLib.StandardFonts.TimesRomanItalic)
+      ]).then(function (f) {
+        doc.setProducer("PDF Workbench"); doc.setCreator("PDF Workbench");
+        return { doc:doc, F:f[0], B:f[1], T:f[2], TI:f[3], imgs:{} };
+      });
+    });
+  }
+  function embedImg(ctx, key, img) {
+    if (!img || !img.dataUrl) return Promise.resolve(null);
+    if (ctx.imgs[key]) return Promise.resolve(ctx.imgs[key]);
+    var bytes = dataUrlBytes(img.dataUrl);
+    var p = /^data:image\/png/i.test(img.dataUrl) ? ctx.doc.embedPng(bytes) : ctx.doc.embedJpg(bytes);
+    return p.then(function (e) { ctx.imgs[key] = e; return e; });
+  }
+  function prepImages(ctx, designOverride) {
+    return Promise.all([embedImg(ctx, "logo", profile.logo), embedImg(ctx, "signature", profile.signature),
+                        embedImg(ctx, "stamp", profile.stamp)]).then(function () {
+      if ((designOverride || profile.design) !== "custom" || !profile.custom) return;
+      var c = profile.custom;
+      if (c.kind === "pdf") {
+        return PDFLib.PDFDocument.load(dataUrlBytes(c.dataUrl)).then(function (src) {
+          return ctx.doc.embedPage(src.getPage(0));
+        }).then(function (pg) { ctx.imgs.custom = pg; ctx.imgs.customIsPage = true; });
+      }
+      return embedImg(ctx, "custom", c);
+    });
+  }
+
+  // text helpers (y measured from the top of the page)
+  function T(page, str, x, y, size, font, color, opt) {
+    str = String(str == null ? "" : str); if (!str) return 0;
+    var w = safeWidth(font, str, size);
+    if (opt && opt.align === "right") x -= w; else if (opt && opt.align === "center") x -= w / 2;
+    try { page.drawText(str, { x:x, y:page.getHeight() - y, size:size, font:font, color:color || INK }); }
+    catch (e) { if (opt && opt.fallback) page.drawText(str, { x:x, y:page.getHeight() - y, size:size, font:opt.fallback, color:color || INK }); }
+    return w;
+  }
+  function safeWidth(font, str, size) { try { return font.widthOfTextAtSize(str, size); } catch (e) { return str.length * size * 0.5; } }
+  function wrap(str, font, size, width) {
+    var out = [];
+    String(str || "").split(/\r?\n/).forEach(function (para) {
+      if (!para.trim()) { out.push(""); return; }
+      var words = para.split(/\s+/), line = "";
+      words.forEach(function (w) {
+        var t = line ? line + " " + w : w;
+        if (safeWidth(font, t, size) <= width || !line) {
+          // a single word wider than the line: break it
+          if (!line && safeWidth(font, t, size) > width) {
+            var part = "";
+            for (var i = 0; i < w.length; i++) {
+              if (safeWidth(font, part + w[i], size) > width && part) { out.push(part); part = ""; }
+              part += w[i];
+            }
+            line = part; return;
+          }
+          line = t;
+        } else { out.push(line); line = w; }
+      });
+      out.push(line);
+    });
+    return out;
+  }
+  function rect(page, x, y, w, h, color, opt) {
+    var o = { x:x, y:page.getHeight() - y - h, width:w, height:h };
+    if (color) o.color = color;
+    if (opt && opt.border) { o.borderColor = opt.border; o.borderWidth = opt.bw || 0.6; }
+    if (!color) o.opacity = 0, o.borderOpacity = 1;
+    page.drawRectangle(o);
+  }
+  function hline(page, x1, x2, y, color, t) {
+    page.drawLine({ start:{ x:x1, y:page.getHeight() - y }, end:{ x:x2, y:page.getHeight() - y }, thickness:t || 0.6, color:color || LINE });
+  }
+  function vline(page, x, y1, y2, color, t) {
+    page.drawLine({ start:{ x:x, y:page.getHeight() - y1 }, end:{ x:x, y:page.getHeight() - y2 }, thickness:t || 0.6, color:color || LINE });
+  }
+  function drawImg(page, img, x, y, maxW, maxH, align) {
+    if (!img) return { w:0, h:0 };
+    var s = Math.min(maxW / img.width, maxH / img.height);
+    var w = img.width * s, h = img.height * s;
+    if (align === "center") x -= w / 2; else if (align === "right") x -= w;
+    page.drawImage(img, { x:x, y:page.getHeight() - y - h, width:w, height:h });
+    return { w:w, h:h, x:x };
+  }
+  function contactLines() {
+    var p = profile, lines = [];
+    var addr = (p.address || "").split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (p.state && addr.join(" ").toLowerCase().indexOf(stateName(p.state).toLowerCase()) < 0) addr.push(stateName(p.state));
+    var reach = [p.phone, p.email, p.website].filter(Boolean);
+    var ids = [p.gstin ? "GSTIN: " + p.gstin : "", p.cin ? "CIN: " + p.cin : "", p.pan ? "PAN: " + p.pan : ""].filter(Boolean);
+    return { addr:addr, reach:reach, ids:ids };
+  }
+
+  // ---------------- letterheads ----------------
+  // Each design draws on a page and returns the area left for content (top/bottom from the top edge).
+  function drawLetterhead(ctx, page, first, designOverride) {
+    var p = profile, W = page.getWidth(), H = page.getHeight(), c = hexRgb(p.color), cl = contactLines();
+    var name = p.name || "Your Company Name", F = ctx.F, B = ctx.B, logo = ctx.imgs.logo;
+    var M = 48;
+    if (!first && !p.allPages) return { top:56, bottom:H - 50, left:M, right:W - M };
+    var design = designOverride || p.design;
+
+    if (design === "custom") {
+      var bg = ctx.imgs.custom;
+      if (bg) {
+        if (ctx.imgs.customIsPage) page.drawPage(bg, { x:0, y:0, width:W, height:H });
+        else page.drawImage(bg, { x:0, y:0, width:W, height:H });
+      }
+      return { top:+p.customTop || 140, bottom:H - (+p.customBottom || 80), left:M, right:W - M };
+    }
+
+    var footY, top;
+    if (design === "classic") {
+      var y = 34;
+      if (logo) { y += drawImg(page, logo, W / 2, y, 150, 56, "center").h + 8; }
+      T(page, name, W / 2, y + 18, 19, B, INK, { align:"center" }); y += 24;
+      if (p.tagline) { T(page, p.tagline, W / 2, y + 10, 9.5, F, GREY, { align:"center" }); y += 14; }
+      var line1 = cl.addr.join(", ");
+      wrap(line1, F, 8.5, W - 2 * M).forEach(function (l) { T(page, l, W / 2, y + 11, 8.5, F, GREY, { align:"center" }); y += 11; });
+      y += 8; hline(page, M, W - M, y, c, 1.4); hline(page, M, W - M, y + 2.6, c, 0.5);
+      top = y + 26;
+      footY = H - 40;
+      hline(page, M, W - M, footY - 12, LINE, 0.6);
+      T(page, cl.reach.concat(cl.ids).join("   |   "), W / 2, footY, 8, F, GREY, { align:"center" });
+      return { top:top, bottom:footY - 26, left:M, right:W - M };
+    }
+    if (design === "modern") {
+      rect(page, 0, 0, W, 7, c);
+      var lw = 0;
+      if (logo) lw = drawImg(page, logo, M, 30, 120, 54).w + 14;
+      T(page, name, M + lw, 52, 17, B, INK); if (p.tagline) T(page, p.tagline, M + lw, 66, 9, F, GREY);
+      var ry = 36;
+      cl.addr.concat(cl.reach).forEach(function (l) { T(page, l, W - M, ry, 8.5, F, GREY, { align:"right" }); ry += 11; });
+      var hy = Math.max(96, ry + 8);
+      hline(page, M, W - M, hy, c, 1.2);
+      footY = H - 34;
+      if (cl.ids.length) T(page, cl.ids.join("     "), M, footY, 7.8, F, GREY);
+      rect(page, 0, H - 7, W, 7, tint(p.color, 0.55));
+      return { top:hy + 26, bottom:footY - 22, left:M, right:W - M };
+    }
+    if (design === "band") {
+      var bh = 104; rect(page, 0, 0, W, bh, c);
+      var lx = M;
+      if (logo) {
+        var s = Math.min(100 / logo.width, 52 / logo.height), w2 = logo.width * s + 16, h2 = logo.height * s + 12;
+        page.drawRectangle({ x:M, y:H - 26 - h2, width:w2, height:h2, color:PDFLib.rgb(1, 1, 1), opacity:1 });
+        drawImg(page, logo, M + 8, 32, 100, 52); lx = M + w2 + 14;
+      }
+      var white = PDFLib.rgb(1, 1, 1);
+      T(page, name, lx, 56, 18, B, white); if (p.tagline) T(page, p.tagline, lx, 71, 9, F, tint("#ffffff", 0));
+      var ry2 = 34;
+      cl.addr.concat(cl.reach).slice(0, 6).forEach(function (l) { T(page, l, W - M, ry2, 8.3, F, white, { align:"right" }); ry2 += 10.6; });
+      rect(page, 0, H - 26, W, 26, tint(p.color, 0.85));
+      if (cl.ids.length) T(page, cl.ids.join("     "), W / 2, H - 10, 7.8, F, INK, { align:"center" });
+      return { top:bh + 30, bottom:H - 48, left:M, right:W - M };
+    }
+    if (design === "sidebar") {
+      rect(page, 0, 0, 18, H, c);
+      var sx = 60;
+      if (logo) drawImg(page, logo, W - M, 34, 110, 52, "right");
+      T(page, name, sx, 56, 19, B, INK); if (p.tagline) T(page, p.tagline, sx, 71, 9.5, F, GREY);
+      hline(page, sx, sx + 60, 84, c, 2.4);
+      var fy0 = H - 34 - (cl.addr.length > 2 ? 11 : 0);
+      var fl = [cl.addr.join(", "), cl.reach.join("   ·   "), cl.ids.join("   ")].filter(Boolean);
+      var yy = H - 30 - (fl.length - 1) * 11;
+      fl.forEach(function (l) { T(page, l, sx, yy, 8, F, GREY); yy += 11; });
+      return { top:112, bottom:H - 30 - fl.length * 11 - 18, left:sx, right:W - M };
+    }
+    if (design === "minimal") {
+      var mx = M;
+      if (logo) mx += drawImg(page, logo, M, 34, 80, 36).w + 10;
+      T(page, name, mx, 52, 13, B, INK); if (p.tagline) T(page, p.tagline, mx, 64, 8.5, F, GREY);
+      hline(page, M, W - M, 82, LINE, 0.6);
+      var fy2 = H - 42;
+      hline(page, M, W - M, fy2 - 12, LINE, 0.5);
+      T(page, cl.addr.join(", "), M, fy2, 7.8, F, GREY);
+      T(page, cl.reach.join("   ·   "), M, fy2 + 10, 7.8, F, GREY);
+      if (cl.ids.length) T(page, cl.ids.join("   "), W - M, fy2 + 10, 7.8, F, GREY, { align:"right" });
+      return { top:106, bottom:fy2 - 26, left:M, right:W - M };
+    }
+    // elegant
+    var ey = 40;
+    if (logo) ey += drawImg(page, logo, W / 2, ey, 90, 44, "center").h + 10;
+    var up = name.toUpperCase(), size = 19, sp = 2.2, tw = 0;
+    for (var i = 0; i < up.length; i++) tw += safeWidth(ctx.T, up[i], size) + sp;
+    tw -= sp;
+    var ok = true; try { ctx.T.encodeText(up); } catch (e) { ok = false; }
+    if (ok) {
+      var cx = W / 2 - tw / 2;
+      for (i = 0; i < up.length; i++) { T(page, up[i], cx, ey + 16, size, ctx.T, INK); cx += safeWidth(ctx.T, up[i], size) + sp; }
+    } else { tw = T(page, name, W / 2, ey + 16, size, B, INK, { align:"center" }); }
+    hline(page, M, W / 2 - tw / 2 - 14, ey + 10, c, 0.8); hline(page, W / 2 + tw / 2 + 14, W - M, ey + 10, c, 0.8);
+    ey += 22;
+    if (p.tagline) { T(page, p.tagline, W / 2, ey + 10, 10, ctx.TI, GREY, { align:"center", fallback:F }); ey += 14; }
+    var efy = H - 46;
+    hline(page, W / 2 - 40, W / 2 + 40, efy - 14, c, 0.8);
+    T(page, cl.addr.join(", "), W / 2, efy, 8, F, GREY, { align:"center" });
+    T(page, cl.reach.concat(cl.ids).join("   ·   "), W / 2, efy + 11, 8, F, GREY, { align:"center" });
+    return { top:ey + 34, bottom:efy - 30, left:M, right:W - M };
+  }
+
+  function addPage(ctx, first) {
+    var page = ctx.doc.addPage(A4);
+    var box = drawLetterhead(ctx, page, first);
+    (ctx.boxes = ctx.boxes || []).push(box);
+    return { page:page, box:box };
+  }
+
+  // ---------------- letter ----------------
+  function buildLetter(blank) {
+    return newDoc().then(function (ctx) {
+      return prepImages(ctx).then(function () {
+        var cur = addPage(ctx, true), page = cur.page, box = cur.box, F = ctx.F, B = ctx.B;
+        if (blank) return ctx.doc.save();
+        var y = box.top, size = 10.5, lh = 15.5, W = box.right - box.left;
+        function need(h) {
+          if (y + h <= box.bottom) return;
+          cur = addPage(ctx, false); page = cur.page; box = cur.box; y = box.top;
+        }
+        if (letter.ref) T(page, "Ref: " + letter.ref, box.left, y, 9.5, F, GREY);
+        T(page, fmtDate(letter.date), box.right, y, 9.5, F, GREY, { align:"right" });
+        y += 30;
+        if (letter.to) {
+          T(page, "To,", box.left, y, size, F); y += lh;
+          wrap(letter.to, F, size, W * 0.6).forEach(function (l, i) { T(page, l, box.left, y, size, i === 0 ? B : F); y += lh; });
+          y += 10;
+        }
+        if (letter.subject) {
+          wrap("Subject: " + letter.subject, B, size, W).forEach(function (l) { need(lh); T(page, l, box.left, y, size, B); y += lh; });
+          y += 10;
+        }
+        wrap(letter.body || "", F, size, W).forEach(function (l) {
+          need(lh);
+          if (l) T(page, l, box.left, y, size, F);
+          y += l ? lh : lh * 0.7;
+        });
+        y += 14;
+        need(110);
+        T(page, letter.closing || "Yours sincerely,", box.left, y, size, F); y += 10;
+        var sigH = 0;
+        if (letter.sign && ctx.imgs.signature) sigH = drawImg(page, ctx.imgs.signature, box.left, y, 140, 48).h;
+        if (letter.stamp && ctx.imgs.stamp) drawImg(page, ctx.imgs.stamp, box.left + 130, y - 8, 78, 78);
+        y += Math.max(sigH, 30) + 14;
+        if (profile.signName) { T(page, profile.signName, box.left, y, size, B); y += lh; }
+        if (profile.signTitle) { T(page, profile.signTitle, box.left, y, 9.5, F, GREY); y += 13; }
+        if (profile.name) T(page, profile.name, box.left, y, 9.5, F, GREY);
+        return ctx.doc.save();
+      });
+    });
+  }
+
+  // letterhead behind every page (or the first) of an existing PDF
+  function buildApplied() {
+    if (!applySrc) return Promise.resolve(null);
+    return newDoc().then(function (ctx) {
+      return prepImages(ctx).then(function () { return PDFLib.PDFDocument.load(applySrc.bytes, { ignoreEncryption:true }); })
+        .then(function (src) {
+          var pages = src.getPages();
+          return ctx.doc.embedPages(pages).then(function (emb) {
+            emb.forEach(function (e, i) {
+              var sz = pages[i].getSize(), page = ctx.doc.addPage([sz.width, sz.height]);
+              if (i === 0 || profile.allPages) {
+                // draw the letterhead at A4 proportions scaled to this page
+                var sx = sz.width / A4[0], sy = sz.height / A4[1];
+                if (Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) drawLetterhead(ctx, page, true);
+                else {
+                  // other page sizes: draw the A4 design through a scaling transform
+                  page.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(sx, 0, 0, sy, 0, 0));
+                  drawLetterhead(ctx, { getWidth:function () { return A4[0]; }, getHeight:function () { return A4[1]; },
+                    drawText:page.drawText.bind(page), drawRectangle:page.drawRectangle.bind(page), drawLine:page.drawLine.bind(page),
+                    drawImage:page.drawImage.bind(page), drawPage:page.drawPage.bind(page) }, true);
+                  page.pushOperators(PDFLib.popGraphicsState());
+                }
+              }
+              page.drawPage(e, { x:0, y:0, width:sz.width, height:sz.height });
+            });
+            return ctx.doc.save();
+          });
+        });
+    });
+  }
+
+  // ---------------- invoice / quotation ----------------
+  function calc() {
+    var pos = inv.place || (inv.client && inv.client.state) || "";
+    var intra = !pos || !profile.state || pos === profile.state;
+    var rows = inv.items.map(function (it) {
+      var qty = num(it.qty), rate = num(it.rate), taxable = qty * rate, g = num(it.gst);
+      return { it:it, qty:qty, rate:rate, taxable:taxable, gst:g, tax:taxable * g / 100 };
+    });
+    var sub = rows.reduce(function (a, r) { return a + r.taxable; }, 0);
+    var disc = Math.min(num(inv.discount), sub), f = sub ? (sub - disc) / sub : 1;
+    var groups = {};
+    rows.forEach(function (r) { var k = r.gst; groups[k] = groups[k] || { rate:k, taxable:0, tax:0 }; groups[k].taxable += r.taxable * f; groups[k].tax += r.tax * f; });
+    var taxTotal = Object.keys(groups).reduce(function (a, k) { return a + groups[k].tax; }, 0);
+    var raw = sub - disc + taxTotal, total = Math.round(raw);
+    return { rows:rows, sub:sub, disc:disc, groups:groups, taxTotal:taxTotal, round:total - raw, total:total, intra:intra };
+  }
+
+  function buildInvoice() {
+    var dt = DOC_TYPES[inv.type], c = calc(), fmt = inv.format;
+    return newDoc().then(function (ctx) {
+      return prepImages(ctx).then(function () {
+        var F = ctx.F, B = ctx.B, col = hexRgb(profile.color), soft = tint(profile.color, 0.9);
+        var cur = addPage(ctx, true), page = cur.page, box = cur.box, L = box.left, R = box.right, W = R - L;
+        var y = box.top - 6;
+
+        // title + document details
+        T(page, dt.title, L, y + 14, 16, B, col);
+        if (profile.gstin) T(page, "GSTIN: " + profile.gstin, L, y + 30, 8.5, F, GREY);
+        var meta = [["No.", inv.number], ["Date", fmtDate(inv.date)]];
+        if (inv.due) meta.push([dt.dueLabel, fmtDate(inv.due)]);
+        if (inv.ref) meta.push(["Ref / PO", inv.ref]);
+        var my = y + 4;
+        meta.forEach(function (m) {
+          T(page, m[0], R - 150, my + 8, 8.5, F, GREY); T(page, m[1], R, my + 8, 9, B, INK, { align:"right" }); my += 13;
+        });
+        y = Math.max(y + 40, my + 6);
+
+        // parties
+        var colW = (W - 16) / 2, cl = inv.client, py = y;
+        function party(x, title, lines, draw) {
+          var yy = py + 14;
+          if (draw) T(page, title, x + 10, yy, 7.8, B, GREY);
+          yy += 14;
+          lines.forEach(function (l) {
+            wrap(l.t, l.b ? B : F, l.s || 9, colW - 20).forEach(function (w) {
+              if (draw) T(page, w, x + 10, yy, l.s || 9, l.b ? B : F, l.g ? GREY : INK);
+              yy += (l.s || 9) + 3.5;
+            });
+          });
+          return yy;
+        }
+        var billLines = cl.name ? [{ t:cl.name, b:true, s:10 }] : [];
+        (cl.address || "").split(/\r?\n/).filter(Boolean).forEach(function (a) { billLines.push({ t:a }); });
+        if (cl.phone) billLines.push({ t:"Phone: " + cl.phone, g:true, s:8.5 });
+        if (cl.gstin) billLines.push({ t:"GSTIN: " + cl.gstin, s:8.5 });
+        var shipLines = [];
+        var pos = inv.place || cl.state;
+        if (pos) shipLines.push({ t:stateName(pos) + " (" + pos + ")", b:true });
+        shipLines.push({ t:c.intra ? "Intra-state supply: CGST + SGST" : "Inter-state supply: IGST", g:true, s:8.5 });
+        if (profile.state) shipLines.push({ t:"Supplier state: " + stateName(profile.state) + " (" + profile.state + ")", g:true, s:8.5 });
+        var billTitle = inv.type === "quotation" ? "QUOTATION FOR" : "BILL TO";
+        var ph = Math.max(party(L, billTitle, billLines, false), party(L + colW + 16, "PLACE OF SUPPLY", shipLines, false)) - py + 6;
+        rect(page, L, py, colW, ph, soft); rect(page, L + colW + 16, py, colW, ph, soft);
+        party(L, billTitle, billLines, true);
+        party(L + colW + 16, "PLACE OF SUPPLY", shipLines, true);
+        y = py + ph + 16;
+
+        // items table
+        var cols = [
+          { k:"#",    w:22,  a:"center" }, { k:"Item / description", w:0, a:"left" }, { k:"HSN/SAC", w:52, a:"left" },
+          { k:"Qty",  w:48,  a:"right" },  { k:"Rate", w:62, a:"right" }, { k:"Taxable", w:68, a:"right" },
+          { k:"GST",  w:34,  a:"right" },  { k:"Amount", w:72, a:"right" }
+        ];
+        var fixed = cols.reduce(function (a, x) { return a + x.w; }, 0); cols[1].w = W - fixed;
+        var fs = fmt === "compact" ? 8.3 : 8.8, pad = 5;
+        function header() {
+          var hh = 20, x = L;
+          if (fmt === "modern") rect(page, L, y, W, hh, col);
+          else if (fmt === "classic") rect(page, L, y, W, hh, tint(profile.color, 0.85), { border:LINE });
+          cols.forEach(function (cc) {
+            var tc = fmt === "modern" ? PDFLib.rgb(1, 1, 1) : INK, tx = cc.a === "right" ? x + cc.w - pad : cc.a === "center" ? x + cc.w / 2 : x + pad;
+            T(page, cc.k, tx, y + 13.5, 8, B, tc, { align:cc.a });
+            if (fmt === "classic" && x > L) vline(page, x, y, y + hh, LINE);
+            x += cc.w;
+          });
+          if (fmt === "compact") hline(page, L, R, y + hh, INK, 0.8);
+          y += hh;
+        }
+        header();
+        var tableTop = y, reserve = 210;
+        c.rows.forEach(function (r, i) {
+          var lines = wrap(r.it.desc || "—", F, fs, cols[1].w - 2 * pad);
+          var rh = Math.max(18, lines.length * (fs + 3) + 8);
+          var last = i === c.rows.length - 1;
+          if (y + rh > box.bottom - (last ? reserve : 0)) {
+            if (fmt === "classic") closeGrid();
+            cur = addPage(ctx, false); page = cur.page; box = cur.box; y = box.top;
+            T(page, dt.title + " " + inv.number + " (continued)", L, y + 8, 9, B, GREY); y += 20;
+            header(); tableTop = y;
+          }
+          if (fmt === "modern" && i % 2 === 1) rect(page, L, y, W, rh, soft);
+          var cells = [String(i + 1), null, r.it.hsn || "", (r.qty % 1 ? r.qty.toFixed(2) : r.qty) + (r.it.unit ? " " + r.it.unit : ""),
+                       money(r.rate), money(r.taxable), (r.gst % 1 ? r.gst : r.gst) + "%", money(r.taxable + r.tax)];
+          var x = L;
+          cols.forEach(function (cc, k) {
+            var tx = cc.a === "right" ? x + cc.w - pad : cc.a === "center" ? x + cc.w / 2 : x + pad;
+            if (k === 1) lines.forEach(function (ln, j) { T(page, ln, tx, y + 12 + j * (fs + 3), fs, F, INK); });
+            else T(page, cells[k], tx, y + 12, fs, F, INK, { align:cc.a });
+            x += cc.w;
+          });
+          y += rh;
+          if (fmt !== "classic") hline(page, L, R, y, LINE, 0.5);
+        });
+        function closeGrid() {
+          rect(page, L, tableTop, W, y - tableTop, null, { border:LINE });
+          var x = L; cols.forEach(function (cc, k) { if (k) vline(page, x, tableTop, y, LINE); x += cc.w; });
+        }
+        if (fmt === "classic") closeGrid();
+        y += 12;
+
+        // totals (right) and amount in words + bank (left)
+        if (y + reserve > box.bottom) { cur = addPage(ctx, false); page = cur.page; box = cur.box; y = box.top; }
+        var tx0 = R - 230, ty = y;
+        function trow(label, val, bold) {
+          T(page, label, tx0, ty + 10, bold ? 10 : 9, bold ? B : F, bold ? INK : GREY);
+          T(page, val, R, ty + 10, bold ? 10.5 : 9, bold ? B : F, INK, { align:"right" }); ty += bold ? 18 : 14;
+        }
+        if (c.disc) { trow("Sub-total", money(c.sub)); trow("Discount", "- " + money(c.disc)); }
+        trow("Taxable value", money(c.sub - c.disc));
+        Object.keys(c.groups).sort(function (a, b) { return a - b; }).forEach(function (k) {
+          var g = c.groups[k]; if (!g.tax && +k === 0) return;
+          if (c.intra) { trow("CGST @ " + (k / 2) + "%", money(g.tax / 2)); trow("SGST @ " + (k / 2) + "%", money(g.tax / 2)); }
+          else trow("IGST @ " + k + "%", money(g.tax));
+        });
+        if (Math.abs(c.round) >= 0.005) trow("Round off", (c.round > 0 ? "+ " : "- ") + money(Math.abs(c.round)));
+        ty += 2;
+        rect(page, tx0 - 8, ty, R - tx0 + 8, 24, fmt === "compact" ? soft : col);
+        var tcol = fmt === "compact" ? INK : PDFLib.rgb(1, 1, 1);
+        T(page, "Total", tx0, ty + 16, 11, B, tcol); T(page, "₹ " + money(c.total), R - 6, ty + 16, 12, B, tcol, { align:"right" });
+        ty += 34;
+
+        var lx = L, lw2 = tx0 - L - 24, ly = y;
+        T(page, "Amount in words", lx, ly + 10, 7.8, B, GREY); ly += 22;
+        wrap(inWords(c.total), B, 9, lw2).forEach(function (l) { T(page, l, lx, ly, 9, B, INK); ly += 13; });
+        ly += 8;
+        var hasBank = inv.showBank && (profile.bankAc || profile.bankName);
+        var qrSize = 0;
+        if (inv.showUpi && profile.upi && window.qrcode && inv.type !== "quotation") {
+          // UPI QR under the total, so it never collides with the bank details
+          var upi = "upi://pay?pa=" + encodeURIComponent(profile.upi) + "&pn=" + encodeURIComponent(profile.name || "") +
+                    "&am=" + c.total.toFixed(2) + "&cu=INR&tn=" + encodeURIComponent(inv.number);
+          var qr = window.qrcode(0, "M"); qr.addData(upi); qr.make();
+          var n = qr.getModuleCount(); qrSize = 70; var cell = qrSize / n, qx = tx0 - 8, qy = ty - 4;
+          for (var r2 = 0; r2 < n; r2++) for (var c2 = 0; c2 < n; c2++) if (qr.isDark(r2, c2)) rect(page, qx + c2 * cell, qy + r2 * cell, cell + 0.05, cell + 0.05, INK);
+          T(page, "Scan to pay", qx + qrSize + 10, qy + 30, 8.5, B, INK);
+          T(page, "₹ " + money(c.total) + " by UPI", qx + qrSize + 10, qy + 43, 8, F, GREY);
+          T(page, profile.upi, qx + qrSize + 10, qy + 55, 8, F, GREY);
+          ty = qy + qrSize + 10;
+        }
+        if (hasBank) {
+          T(page, "Bank details", lx, ly + 10, 7.8, B, GREY); ly += 24;
+          [["Account name", profile.bankAcName || profile.name], ["Bank", profile.bankName], ["Account no.", profile.bankAc],
+           ["IFSC", profile.bankIfsc], ["Branch", profile.bankBranch], ["UPI", profile.upi]].forEach(function (b) {
+            if (!b[1]) return; T(page, b[0], lx, ly, 8.5, F, GREY); T(page, b[1], lx + 72, ly, 8.5, F, INK); ly += 12;
+          });
+        }
+        ly += 8;
+        var text = [inv.notes ? { h:"Notes", t:inv.notes } : null, inv.terms ? { h:"Terms & conditions", t:inv.terms } : null].filter(Boolean);
+        var sigTop = Math.max(ty + 8, ly);
+        text.forEach(function (blk) {
+          if (ly + 30 > box.bottom) { cur = addPage(ctx, false); page = cur.page; box = cur.box; ly = box.top; sigTop = ly; }
+          T(page, blk.h, lx, ly + 2, 7.8, B, GREY); ly += 14;
+          wrap(blk.t, F, 8.3, lw2).forEach(function (l) { if (ly < box.bottom) T(page, l, lx, ly + 2, 8.3, F, INK); ly += 11.5; });
+          ly += 8;
+        });
+
+        // signature block
+        var sy = Math.min(Math.max(sigTop, ty + 6), box.bottom - 96);
+        T(page, "For " + (profile.name || "Your Company Name"), R, sy + 10, 9, B, INK, { align:"right" });
+        if (inv.showStamp && ctx.imgs.stamp) drawImg(page, ctx.imgs.stamp, R - 150, sy + 14, 72, 72);
+        if (inv.showSign && ctx.imgs.signature) drawImg(page, ctx.imgs.signature, R, sy + 22, 130, 46, "right");
+        hline(page, R - 150, R, sy + 76, LINE, 0.6);
+        T(page, profile.signName || profile.signTitle || "Authorised Signatory", R, sy + 88, 8.5, profile.signName ? B : F, INK, { align:"right" });
+        if (profile.signName && profile.signTitle) T(page, profile.signTitle, R, sy + 99, 8, F, GREY, { align:"right" });
+
+        // page numbers when the document runs over one page
+        var all = ctx.doc.getPages();
+        if (all.length > 1) all.forEach(function (pg, i) {
+          var bx = (ctx.boxes || [])[i];
+          T(pg, "Page " + (i + 1) + " of " + all.length, bx ? bx.right : pg.getWidth() - 48, bx ? bx.bottom + 12 : pg.getHeight() - 14, 7.5, F, GREY, { align:"right" });
+        });
+        return ctx.doc.save();
+      });
+    });
+  }
+
+  // ---------------- preview ----------------
+  function renderPreview(bytes, into, width) {
+    return pdfjsLib.getDocument({ data:bytes.slice(0), isEvalSupported:false }).promise.then(function (pdf) {
+      var jobs = [], frag = document.createDocumentFragment(), canvases = [];
+      for (var i = 1; i <= pdf.numPages; i++) {
+        (function (n) {
+          var cv = document.createElement("canvas"); canvases.push(cv);
+          jobs.push(pdf.getPage(n).then(function (pg) {
+            var v1 = pg.getViewport({ scale:1 }), dpr = Math.min(window.devicePixelRatio || 1, 2);
+            var sc = width / v1.width, vp = pg.getViewport({ scale:sc * dpr });
+            cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+            cv.style.width = width + "px";
+            return pg.render({ canvasContext:cv.getContext("2d"), viewport:vp }).promise;
+          }));
+        })(i);
+      }
+      return Promise.all(jobs).then(function () {
+        canvases.forEach(function (c) { frag.appendChild(c); });
+        into.textContent = ""; into.appendChild(frag);
+        return pdf.numPages;
+      });
+    });
+  }
+  function previewWidth() {
+    var pv = $("stPreview"); if (!pv) return 600;
+    return Math.max(260, Math.min(760, pv.clientWidth - 48));
+  }
+  var refresh = debounce(function () { generate(); }, 350);
+  function generate() {
+    var my = ++genToken;
+    status("Updating preview…");
+    return loadLibs().then(function () {
+      if (tab === "invoice") { lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf"; return buildInvoice(); }
+      if (tab === "letterhead") {
+        if (lhMode === "letter") { lastName = "letter-" + (letter.date || today()) + ".pdf"; return buildLetter(false); }
+        if (lhMode === "apply") { lastName = applySrc ? applySrc.name.replace(/\.pdf$/i, "") + "-letterhead.pdf" : ""; return buildApplied(); }
+        lastName = "letterhead.pdf"; return buildLetter(true);
+      }
+      lastName = "letterhead.pdf"; return buildLetter(true);
+    }).then(function (bytes) {
+      if (my !== genToken) return;
+      lastBytes = bytes;
+      var pages = $("stPages");
+      if (!bytes) {
+        pages.innerHTML = '<p class="st-empty">Choose a PDF to put your letterhead on. Each page keeps its content; the letterhead is drawn behind it.</p>';
+        status(""); return;
+      }
+      return renderPreview(bytes, pages, previewWidth()).then(function (n) {
+        if (my === genToken) status(n > 1 ? n + " pages" : "");
+      });
+    })["catch"](function (e) { if (my === genToken) status("Could not build the preview: " + (e.message || e), true); });
+  }
+  function status(msg, bad) { var s = $("stStatus"); if (!s) return; s.textContent = msg || ""; s.classList.toggle("bad", !!bad); }
+
+  // ---------------- saving ----------------
+  function download() {
+    if (!lastBytes) { status("Nothing to save yet.", true); return; }
+    var bytes = lastBytes, name = lastName || "document.pdf";
+    var done = function () {
+      if (tab === "invoice") commitInvoice();
+      status("Saved " + name);
+    };
+    if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
+      window.showSaveFilePicker({ suggestedName:name, types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }] })
+        .then(function (h) { return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); }).then(function () { name = h.name; done(); }); },
+              function (e) { if (e && e.name === "AbortError") status("Save cancelled."); else plain(); });
+      return;
+    }
+    plain();
+    function plain() {
+      var url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
+      var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000); done();
+    }
+  }
+  function openInEditor() {
+    if (!lastBytes) { status("Nothing to open yet.", true); return; }
+    if (tab === "invoice") commitInvoice();
+    window.PW.openBytes(lastBytes.slice(0), lastName || "document.pdf");
+  }
+  // remember the client and move the document number on, once it has been saved
+  function commitInvoice() {
+    var key = inv.type + ":" + fy(inv.date), m = /(\d+)\s*$/.exec(inv.number || "");
+    if (m) counters[key] = Math.max(counters[key] || 0, parseInt(m[1], 10));
+    store.set("pw.counters", counters);
+    var cl = inv.client;
+    if (cl.name) {
+      clients = clients.filter(function (x) { return x.name.toLowerCase() !== cl.name.toLowerCase(); });
+      clients.unshift(Object.assign({}, cl)); clients = clients.slice(0, 200);
+      store.set("pw.clients", clients);
+    }
+    inv.autoNumber = true; inv.number = nextNumber(inv.type, inv.date); saveInv();
+    var n = $("invNumber"); if (n) n.value = inv.number;
+    fillClientList();
+  }
+
+  // ---------------- UI ----------------
+  function field(label, input, cls) { return el("label", { "class":"st-f" + (cls ? " " + cls : "") }, [label, input]); }
+  function bindText(obj, key, attrs, after) {
+    var tagName = attrs && attrs.multiline ? "textarea" : "input";
+    var a = Object.assign({}, attrs || {}); delete a.multiline;
+    if (tagName === "input" && !a.type) a.type = "text";
+    var inp = el(tagName, a);
+    inp.value = obj[key] == null ? "" : obj[key];
+    inp.addEventListener("input", function () { obj[key] = inp.type === "number" ? inp.value : inp.value; if (after) after(); });
+    return inp;
+  }
+  function stateSelect(obj, key, after, blankLabel) {
+    var s = el("select");
+    s.appendChild(el("option", { value:"", text:blankLabel || "Select state" }));
+    STATES.forEach(function (st) { s.appendChild(el("option", { value:st[0], text:st[1] + " (" + st[0] + ")" })); });
+    s.value = obj[key] || "";
+    s.addEventListener("change", function () { obj[key] = s.value; if (after) after(); });
+    return s;
+  }
+  function check(label, obj, key, after) {
+    var c = el("input", { type:"checkbox" }); c.checked = !!obj[key];
+    c.addEventListener("change", function () { obj[key] = c.checked; if (after) after(); });
+    return el("label", { "class":"st-check" }, [c, label]);
+  }
+  function onProfile() { saveProfile(); refresh(); }
+
+  function imageField(key, title, help, removeDefault) {
+    var box = el("div", { "class":"thumbbox" }), fileIn = el("input", { type:"file", accept:"image/png,image/jpeg", hidden:true });
+    var rm = el("input", { type:"checkbox" }); rm.checked = removeDefault;
+    function paint() {
+      box.textContent = "";
+      if (profile[key]) box.appendChild(el("img", { src:profile[key].dataUrl, alt:"" }));
+      else box.appendChild(el("span", { text:"None" }));
+      clearBtn.hidden = !profile[key];
+    }
+    var pick = el("button", { "class":"st-btn small", type:"button", text:"Upload", onclick:function () { fileIn.click(); } });
+    var clearBtn = el("button", { "class":"st-btn small danger", type:"button", text:"Remove", onclick:function () { profile[key] = null; paint(); onProfile(); } });
+    fileIn.addEventListener("change", function () {
+      var f = fileIn.files && fileIn.files[0]; fileIn.value = ""; if (!f) return;
+      status("Preparing image…");
+      window.PW.readFile(f).then(function (u) {
+        return window.PW.processImage(u, { max:900, removeBg:rm.checked ? 50 : 0, trim:rm.checked });
+      }).then(function (img) {
+        if (!img) { status("Nothing left after removing the background. Untick it and try again.", true); return; }
+        profile[key] = { dataUrl:img.dataUrl, w:img.w, h:img.h }; paint(); onProfile();
+      })["catch"](function (e) { status("That image could not be read: " + (e.message || e), true); });
+    });
+    var wrapEl = el("div", { "class":"st-img" }, [box, el("div", null, [
+      el("b", { text:title }),
+      el("div", { "class":"row" }, [pick, clearBtn, el("label", { "class":"st-check", style:"margin:0" }, [rm, "Remove background"])]),
+      help ? el("p", { "class":"st-hint", text:help }) : null, fileIn])]);
+    paint();
+    return wrapEl;
+  }
+
+  function profileForm() {
+    var f = el("div");
+    f.appendChild(el("h2", { text:"Company profile" }));
+    f.appendChild(el("p", { "class":"lede", text:"Fill this in once. Your letterheads, letters, invoices and quotations pick it up automatically. It's saved only in this browser." }));
+    f.appendChild(el("h3", { text:"Company" }));
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Company name", bindText(profile, "name", { placeholder:"Kaveri Traders Pvt Ltd" }, onProfile), "full"),
+      field("Tagline (optional)", bindText(profile, "tagline", { placeholder:"Industrial minerals since 1998" }, onProfile), "full"),
+      field("Address", bindText(profile, "address", { multiline:true, rows:3, placeholder:"Plot 12, Industrial Estate\nVijayawada 520007" }, onProfile), "full"),
+      field("State", stateSelect(profile, "state", onProfile)),
+      field("Brand colour", bindText(profile, "color", { type:"color" }, onProfile)),
+      field("Phone", bindText(profile, "phone", { type:"tel", placeholder:"+91 98xxx xxxxx" }, onProfile)),
+      field("Email", bindText(profile, "email", { type:"email", placeholder:"accounts@company.in" }, onProfile)),
+      field("Website", bindText(profile, "website", { placeholder:"www.company.in" }, onProfile), "full"),
+      field("GSTIN", bindText(profile, "gstin", { placeholder:"37ABCDE1234F1Z5", maxlength:15, style:"text-transform:uppercase" }, function () {
+        profile.gstin = profile.gstin.toUpperCase();
+        if (/^\d\d/.test(profile.gstin) && stateName(profile.gstin.slice(0, 2)) && profile.state !== profile.gstin.slice(0, 2)) {
+          profile.state = profile.gstin.slice(0, 2);
+          var sel = document.querySelector("#stForm select"); if (sel) sel.value = profile.state;
+        }
+        onProfile();
+      })),
+      field("PAN", bindText(profile, "pan", { maxlength:10, style:"text-transform:uppercase" }, function () { profile.pan = profile.pan.toUpperCase(); onProfile(); })),
+      field("CIN (optional)", bindText(profile, "cin", {}, onProfile), "full")
+    ]));
+    f.appendChild(el("h3", { text:"Logo, signature and stamp" }));
+    f.appendChild(imageField("logo", "Logo", "PNG with a transparent background looks best.", false));
+    f.appendChild(imageField("signature", "Signature", "A photo of a signature on white paper works; the paper is removed.", true));
+    f.appendChild(imageField("stamp", "Company stamp or seal", null, true));
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Signatory name", bindText(profile, "signName", { placeholder:"R. Prasad" }, onProfile)),
+      field("Designation", bindText(profile, "signTitle", {}, onProfile))
+    ]));
+    f.appendChild(el("h3", { text:"Bank details (for invoices)" }));
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Account name", bindText(profile, "bankAcName", { placeholder:"Same as company name" }, onProfile), "full"),
+      field("Bank", bindText(profile, "bankName", {}, onProfile)),
+      field("Branch", bindText(profile, "bankBranch", {}, onProfile)),
+      field("Account number", bindText(profile, "bankAc", { inputmode:"numeric" }, onProfile)),
+      field("IFSC", bindText(profile, "bankIfsc", { maxlength:11, style:"text-transform:uppercase" }, function () { profile.bankIfsc = profile.bankIfsc.toUpperCase(); onProfile(); })),
+      field("UPI ID (for the QR code)", bindText(profile, "upi", { placeholder:"company@okhdfcbank" }, onProfile), "full")
+    ]));
+    f.appendChild(el("h3", { text:"Share with your team" }));
+    f.appendChild(el("p", { "class":"st-hint", text:"Save your settings to a file and open it on another computer, so everyone uses the same details and letterhead." }));
+    var imp = el("input", { type:"file", accept:".json,application/json", hidden:true });
+    imp.addEventListener("change", function () {
+      var file = imp.files && imp.files[0]; imp.value = ""; if (!file) return;
+      file.text().then(function (t) {
+        var d = JSON.parse(t); if (!d || !d.profile) throw new Error("not a PDF Workbench settings file");
+        profile = Object.assign({}, DEFAULT_PROFILE, d.profile); saveProfile();
+        if (d.clients) { clients = d.clients; store.set("pw.clients", clients); }
+        if (d.counters) { counters = d.counters; store.set("pw.counters", counters); }
+        status("Settings loaded."); open(tab);
+      })["catch"](function (e) { status("Could not read that file: " + (e.message || e), true); });
+    });
+    f.appendChild(el("div", { "class":"row", style:"display:flex;gap:8px;flex-wrap:wrap;margin-top:8px" }, [
+      el("button", { "class":"st-btn", type:"button", text:"Save settings file", onclick:function () {
+        var blob = new Blob([JSON.stringify({ app:"pdf-workbench", version:1, profile:profile, clients:clients, counters:counters })], { type:"application/json" });
+        var a = el("a", { href:URL.createObjectURL(blob), download:"pdf-workbench-settings.json" }); document.body.appendChild(a); a.click(); a.remove();
+      } }),
+      el("button", { "class":"st-btn", type:"button", text:"Load settings file", onclick:function () { imp.click(); } }), imp
+    ]));
+    return f;
+  }
+
+  function designPicker() {
+    var grid = el("div", { "class":"st-designs" });
+    var custIn = el("input", { type:"file", accept:"application/pdf,image/png,image/jpeg", hidden:true });
+    function card(d) {
+      var cv = el("canvas"), c = el("button", { type:"button", "class":"st-design" + (profile.design === d.id ? " on" : ""), onclick:function () {
+        profile.design = d.id; onProfile(); Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove("on"); }); c.classList.add("on");
+        customBox.hidden = d.id !== "custom";
+      } }, [cv, d.name]);
+      // small live thumbnail of each design with the current profile
+      loadLibs().then(function () {
+        return newDoc().then(function (ctx) {
+          return prepImages(ctx, d.id).then(function () { var pg = ctx.doc.addPage(A4); drawLetterhead(ctx, pg, true, d.id); return ctx.doc.save(); });
+        });
+      }).then(function (bytes) {
+        var holder = el("div"); return renderPreview(bytes, holder, 120).then(function () { var n = holder.firstChild; cv.replaceWith(n); });
+      })["catch"](function () {});
+      return c;
+    }
+    DESIGNS.forEach(function (d) { grid.appendChild(card(d)); });
+    var up = el("button", { type:"button", "class":"st-design upload" + (profile.design === "custom" ? " on" : ""), onclick:function () {
+      if (profile.custom) { profile.design = "custom"; onProfile(); Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove("on"); }); up.classList.add("on"); customBox.hidden = false; }
+      else custIn.click();
+    } }, [el("span", { html:'<svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>' }), profile.custom ? "Your letterhead" : "Upload yours"]);
+    grid.appendChild(up);
+    custIn.addEventListener("change", function () {
+      var f = custIn.files && custIn.files[0]; custIn.value = ""; if (!f) return;
+      if (f.size > 3.5e6) { status("That file is over 3.5 MB. Use a smaller image or a one-page PDF.", true); return; }
+      var isPdf = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
+      f.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        if (isPdf) {
+          return PDFLib.PDFDocument.load(bytes, { ignoreEncryption:true }).then(function (d) {
+            return d.getPageCount() > 1 ? PDFLib.PDFDocument.create().then(function (one) {
+              return one.copyPages(d, [0]).then(function (cp) { one.addPage(cp[0]); return one.save(); });
+            }) : bytes;
+          }).then(function (b) { return { kind:"pdf", dataUrl:"data:application/pdf;base64," + bytesB64(b) }; });
+        }
+        return window.PW.readFile(f).then(function (u) { return { kind:"image", dataUrl:u }; });
+      }).then(function (c) {
+        profile.custom = c; profile.design = "custom";
+        if (!store.set("pw.profile", profile)) { profile.custom = null; profile.design = "modern"; return; }
+        status("Your letterhead is in. Set where the writing area starts and ends below.");
+        open("letterhead");
+      })["catch"](function (e) { status("Could not read that file: " + (e.message || e), true); });
+    });
+    var customBox = el("div", { hidden:profile.design !== "custom" }, [
+      el("p", { "class":"st-hint", text:"Set how much space your letterhead's header and footer take, so letters and invoices start below the header and stop above the footer." }),
+      el("div", { "class":"st-grid" }, [
+        field("Header height (pt)", bindText(profile, "customTop", { type:"number", min:40, max:400, step:5 }, onProfile)),
+        field("Footer height (pt)", bindText(profile, "customBottom", { type:"number", min:20, max:300, step:5 }, onProfile))
+      ]),
+      el("div", { style:"margin-top:8px" }, [el("button", { "class":"st-btn small", type:"button", text:"Replace with another file", onclick:function () { custIn.click(); } }),
+        " ", el("button", { "class":"st-btn small danger", type:"button", text:"Remove my letterhead", onclick:function () { profile.custom = null; profile.design = "modern"; onProfile(); open(tab); } })])
+    ]);
+    return el("div", null, [grid, custIn, customBox,
+      check("Put the letterhead on every page (otherwise only the first)", profile, "allPages", onProfile)]);
+  }
+
+  function letterheadForm() {
+    var f = el("div");
+    f.appendChild(el("h2", { text:"Letterhead" }));
+    f.appendChild(el("p", { "class":"lede", text:"Pick a design or upload your own. Your logo, address and colour come from the company profile." }));
+    if (!profile.name) f.appendChild(el("p", { "class":"st-hint", html:'Tip: add your company details in <b>Company profile</b> first.' }));
+    f.appendChild(designPicker());
+    f.appendChild(el("h3", { text:"What do you want to make?" }));
+    var seg = el("div", { "class":"st-seg" });
+    [["blank", "Blank letterhead"], ["letter", "Write a letter"], ["apply", "Add to a PDF"]].forEach(function (m) {
+      seg.appendChild(el("button", { type:"button", "class":lhMode === m[0] ? "on" : "", text:m[1], onclick:function () { lhMode = m[0]; open("letterhead"); } }));
+    });
+    f.appendChild(seg);
+    if (lhMode === "blank") f.appendChild(el("p", { "class":"st-hint", text:"Download it to print on, or open it in the editor to type on it." }));
+    if (lhMode === "letter") {
+      var up = function () { saveLetter(); refresh(); };
+      f.appendChild(el("div", { "class":"st-grid" }, [
+        field("Date", bindText(letter, "date", { type:"date" }, up)),
+        field("Reference (optional)", bindText(letter, "ref", {}, up)),
+        field("To", bindText(letter, "to", { multiline:true, rows:4, placeholder:"The Purchase Manager\nABC Industries Ltd\nHyderabad" }, up), "full"),
+        field("Subject", bindText(letter, "subject", {}, up), "full"),
+        field("Letter", bindText(letter, "body", { multiline:true, rows:12, placeholder:"Dear Sir/Madam,\n\nWe are pleased to…" }, up), "full"),
+        field("Closing", bindText(letter, "closing", {}, up), "full")
+      ]));
+      f.appendChild(check("Add my signature", letter, "sign", up));
+      f.appendChild(check("Add the company stamp", letter, "stamp", up));
+    }
+    if (lhMode === "apply") {
+      var pin = el("input", { type:"file", accept:"application/pdf", hidden:true });
+      pin.addEventListener("change", function () {
+        var file = pin.files && pin.files[0]; pin.value = ""; if (!file) return;
+        file.arrayBuffer().then(function (b) { applySrc = { name:file.name, bytes:new Uint8Array(b) }; open("letterhead"); });
+      });
+      f.appendChild(el("p", { "class":"st-hint", text:"Your letterhead is drawn behind each page. Works best with PDFs that have white space at the top and bottom, like Word exports." }));
+      f.appendChild(el("div", null, [el("button", { "class":"st-btn", type:"button", text:applySrc ? "Choose a different PDF" : "Choose a PDF", onclick:function () { pin.click(); } }),
+        applySrc ? el("span", { "class":"st-hint", style:"margin-left:10px", text:applySrc.name }) : null, pin]));
+    }
+    return f;
+  }
+
+  function fillClientList() {
+    var dl = $("stClients"); if (!dl) return; dl.textContent = "";
+    clients.forEach(function (c) { dl.appendChild(el("option", { value:c.name })); });
+  }
+
+  function invoiceForm() {
+    var f = el("div"), up = function () { saveInv(); refresh(); totalsBox(); };
+    f.appendChild(el("h2", { text:"Invoice & quotation" }));
+    f.appendChild(el("p", { "class":"lede", text:"Fill in the customer and items. GST is split into CGST and SGST, or IGST, from your state and the place of supply." }));
+    if (!profile.name || !profile.state) f.appendChild(el("p", { "class":"st-hint", html:'Add your company name, state and GSTIN in <b>Company profile</b> so they appear on the document and GST is worked out correctly.' }));
+    var seg = el("div", { "class":"st-seg" });
+    Object.keys(DOC_TYPES).forEach(function (k) {
+      seg.appendChild(el("button", { type:"button", "class":inv.type === k ? "on" : "", text:{ invoice:"Tax invoice", quotation:"Quotation", proforma:"Proforma" }[k], onclick:function () {
+        var wasDefaultTerms = inv.terms === DOC_TYPES[inv.type].terms;
+        inv.type = k; if (inv.autoNumber) inv.number = nextNumber(k, inv.date);
+        if (wasDefaultTerms) inv.terms = DOC_TYPES[k].terms;
+        saveInv(); open("invoice");
+      } }));
+    });
+    f.appendChild(seg);
+    var number = bindText(inv, "number", { id:"invNumber" }, function () { inv.autoNumber = false; up(); });
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Number", number),
+      field("Date", bindText(inv, "date", { type:"date" }, function () { if (inv.autoNumber) { inv.number = nextNumber(inv.type, inv.date); number.value = inv.number; } up(); })),
+      field(DOC_TYPES[inv.type].dueLabel, bindText(inv, "due", { type:"date" }, up)),
+      field("PO / reference (optional)", bindText(inv, "ref", {}, up))
+    ]));
+
+    f.appendChild(el("h3", { text:inv.type === "quotation" ? "Quotation for" : "Bill to" }));
+    var cl = inv.client;
+    var nameIn = bindText(cl, "name", { list:"stClients", placeholder:"Customer or company name", autocomplete:"off" }, function () {
+      var hit = clients.filter(function (c) { return c.name === cl.name; })[0];
+      if (hit) { Object.assign(cl, hit); if (!inv.place) inv.place = hit.state || ""; saveInv(); open("invoice"); return; }
+      up();
+    });
+    f.appendChild(el("datalist", { id:"stClients" }));
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Name", nameIn, "full"),
+      field("Address", bindText(cl, "address", { multiline:true, rows:3 }, up), "full"),
+      field("GSTIN (if registered)", bindText(cl, "gstin", { maxlength:15, style:"text-transform:uppercase" }, function () {
+        cl.gstin = cl.gstin.toUpperCase();
+        if (/^\d\d/.test(cl.gstin) && stateName(cl.gstin.slice(0, 2))) {
+          cl.state = cl.gstin.slice(0, 2); if (!inv.placeTouched) inv.place = cl.state;
+          setSelect("Customer state", cl.state); if (!inv.placeTouched) setSelect("Place of supply", inv.place);
+        }
+        up();
+      })),
+      field("Phone", bindText(cl, "phone", { type:"tel" }, up)),
+      field("Customer state", stateSelect(cl, "state", function () { if (!inv.placeTouched) inv.place = cl.state; saveInv(); open("invoice"); })),
+      field("Place of supply", stateSelect(inv, "place", function () { inv.placeTouched = true; up(); }, "Same as customer"))
+    ]));
+
+    f.appendChild(el("h3", { text:"Items" }));
+    var list = el("div", { "class":"st-items" });
+    inv.items.forEach(function (it, i) {
+      var tot = el("div", { "class":"line-total" });
+      function upd() { var t = num(it.qty) * num(it.rate); tot.textContent = "Taxable ₹ " + money(t) + "  ·  with GST ₹ " + money(t * (1 + num(it.gst) / 100)); up(); }
+      var g = el("select"); GST_RATES.forEach(function (r) { g.appendChild(el("option", { value:r, text:r + "%" })); });
+      g.value = String(it.gst); g.addEventListener("change", function () { it.gst = num(g.value); upd(); });
+      var row = el("div", { "class":"st-item" }, [
+        inv.items.length > 1 ? el("button", { "class":"x", type:"button", title:"Remove item", text:"✕", onclick:function () { inv.items.splice(i, 1); saveInv(); open("invoice"); } }) : null,
+        field("Description", bindText(it, "desc", { placeholder:"Quartz grit, 25 kg bag" }, upd), "desc"),
+        field("HSN/SAC", bindText(it, "hsn", { inputmode:"numeric" }, upd)),
+        field("Qty", bindText(it, "qty", { type:"number", min:0, step:"any" }, upd)),
+        field("Unit", bindText(it, "unit", { placeholder:"Nos" }, upd)),
+        field("Rate (₹)", bindText(it, "rate", { type:"number", min:0, step:"any" }, upd)),
+        field("GST", g), tot
+      ]);
+      var t0 = num(it.qty) * num(it.rate); tot.textContent = "Taxable ₹ " + money(t0) + "  ·  with GST ₹ " + money(t0 * (1 + num(it.gst) / 100));
+      list.appendChild(row);
+    });
+    f.appendChild(list);
+    f.appendChild(el("div", { style:"margin-top:10px" }, [el("button", { "class":"st-btn", type:"button", text:"+ Add item", onclick:function () {
+      var last = inv.items[inv.items.length - 1] || {};
+      inv.items.push({ desc:"", hsn:"", qty:1, unit:last.unit || "Nos", rate:0, gst:last.gst == null ? 18 : last.gst }); saveInv(); open("invoice");
+      setTimeout(function () { var d = document.querySelectorAll(".st-item .desc input"); if (d.length) d[d.length - 1].focus(); }, 30);
+    } })]));
+    f.appendChild(el("div", { "class":"st-grid", style:"margin-top:12px" }, [field("Discount (₹, before GST)", bindText(inv, "discount", { type:"number", min:0, step:"any" }, up))]));
+    var tb = el("div", { "class":"st-totals", id:"stTotals" }); f.appendChild(tb);
+
+    f.appendChild(el("h3", { text:"Notes and terms" }));
+    f.appendChild(el("div", { "class":"st-grid" }, [
+      field("Notes (optional)", bindText(inv, "notes", { multiline:true, rows:2 }, up), "full"),
+      field("Terms & conditions", bindText(inv, "terms", { multiline:true, rows:3 }, up), "full")
+    ]));
+    f.appendChild(el("h3", { text:"Layout" }));
+    var fs = el("div", { "class":"st-seg" });
+    [["modern", "Modern"], ["classic", "Classic grid"], ["compact", "Compact"]].forEach(function (m) {
+      fs.appendChild(el("button", { type:"button", "class":inv.format === m[0] ? "on" : "", text:m[1], onclick:function () { inv.format = m[0]; saveInv(); open("invoice"); } }));
+    });
+    f.appendChild(fs);
+    f.appendChild(el("p", { "class":"st-hint", html:"The header comes from your letterhead (<b>" + (profile.design === "custom" ? "your uploaded letterhead" : (DESIGNS.filter(function (d) { return d.id === profile.design; })[0] || DESIGNS[1]).name) + "</b>). Change it in the Letterhead tab." }));
+    f.appendChild(check("Show bank details", inv, "showBank", up));
+    f.appendChild(check("Add a UPI QR code for the total", inv, "showUpi", up));
+    f.appendChild(check("Add my signature", inv, "showSign", up));
+    f.appendChild(check("Add the company stamp", inv, "showStamp", up));
+    if (inv.showUpi && !profile.upi) f.appendChild(el("p", { "class":"st-hint", text:"Add your UPI ID in Company profile to show the QR code." }));
+    f.appendChild(el("div", { style:"margin-top:14px" }, [el("button", { "class":"st-btn small", type:"button", text:"Start a new document", onclick:function () {
+      var keep = { format:inv.format, showBank:inv.showBank, showUpi:inv.showUpi, showSign:inv.showSign, showStamp:inv.showStamp };
+      inv = Object.assign(newInvoice(inv.type), keep); saveInv(); open("invoice");
+    } })]));
+    setTimeout(function () { fillClientList(); totalsBox(); }, 0);
+    return f;
+  }
+  function setSelect(label, value) {
+    Array.prototype.forEach.call(document.querySelectorAll("#stForm .st-f"), function (f) {
+      if (f.firstChild && f.firstChild.nodeValue === label) { var sel = f.querySelector("select"); if (sel) sel.value = value; }
+    });
+  }
+  function totalsBox() {
+    var tb = $("stTotals"); if (!tb) return;
+    var c = calc(); tb.textContent = "";
+    function row(a, b, cls) { tb.appendChild(el("div", { "class":cls || "" }, [el("span", { text:a }), el("span", { text:b })])); }
+    row("Taxable value", "₹ " + money(c.sub - c.disc));
+    row(c.intra ? "CGST + SGST" : "IGST", "₹ " + money(c.taxTotal));
+    if (Math.abs(c.round) >= 0.005) row("Round off", "₹ " + money(c.round));
+    row("Total", "₹ " + money(c.total), "grand");
+  }
+
+  function shell() {
+    var root = $("studio"); root.textContent = "";
+    var mark = '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    var tabs = el("nav", { "class":"st-tabs", "aria-label":"Create" });
+    [["invoice", 'Invoice<span class="long"> &amp; quotation</span>'], ["letterhead", "Letterhead"], ["profile", '<span class="long">Company profile</span><span class="short">Profile</span>']].forEach(function (t) {
+      tabs.appendChild(el("button", { type:"button", "class":"st-tab", "data-tab":t[0], html:t[1], onclick:function () { open(t[0]); } }));
+    });
+    root.appendChild(el("header", { "class":"st-bar" }, [
+      el("button", { "class":"brand", type:"button", html:mark + '<span class="name">PDF Workbench</span>', onclick:function () { window.PW.home(); } }),
+      tabs, el("div", { "class":"sp" }),
+      el("button", { "class":"st-btn small st-editpdf", type:"button", text:"Edit a PDF", onclick:function () { window.PW.home(); setTimeout(function () { var b = document.getElementById("btnUpload"); if (b) b.click(); }, 50); } })
+    ]));
+    root.appendChild(el("div", { "class":"st-shell" }, [
+      el("aside", { "class":"st-form", id:"stForm" }),
+      el("main", { "class":"st-preview", id:"stPreview" }, [
+        el("div", { "class":"st-pages", id:"stPages" }),
+        el("div", { "class":"st-actions" }, [
+          el("div", { style:"flex-basis:100%" }, [el("div", { "class":"st-status", id:"stStatus" })]),
+          el("button", { "class":"st-btn", type:"button", text:"Open in editor", title:"Add text, move things or annotate before saving", onclick:openInEditor }),
+          el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:download })
+        ])
+      ])
+    ]));
+    window.addEventListener("resize", debounce(function () { if (!$("studio").hidden && lastBytes) renderPreview(lastBytes, $("stPages"), previewWidth()); }, 200));
+  }
+
+  var built = false;
+  function open(which) {
+    if (!built) { shell(); built = true; }
+    if (which === "letter") { which = "letterhead"; lhMode = "letter"; }
+    tab = which || tab || "invoice";
+    Array.prototype.forEach.call(document.querySelectorAll(".st-tab"), function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
+    var form = $("stForm"), scroll = form.scrollTop; form.textContent = "";
+    form.appendChild(tab === "profile" ? profileForm() : tab === "letterhead" ? letterheadForm() : invoiceForm());
+    form.scrollTop = scroll;
+    $("stDownload").textContent = tab === "invoice" ? "Download " + { invoice:"invoice", quotation:"quotation", proforma:"proforma" }[inv.type] : "Download PDF";
+    loadLibs().then(generate)["catch"](function (e) { status(e.message || String(e), true); });
+  }
+
+  window.PWStudio = { open:open, _calc:calc, _inWords:inWords, _money:money };
+})();

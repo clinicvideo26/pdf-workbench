@@ -273,6 +273,91 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .ocrbar .panel-x{float:none}
 .ocrdot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:0 0 auto}
 
+
+/* ---- Create (studio) ---- */
+#studio{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
+#studio[hidden]{display:none}
+.st-bar{display:flex;align-items:center;gap:18px;height:62px;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line);flex:0 0 auto}
+.st-bar .brand{font-size:17px}
+.st-tabs{display:flex;gap:4px;margin-left:12px}
+.st-tab{border:0;background:none;font:600 15px var(--font-ui);color:var(--ink-soft);padding:9px 14px;border-radius:9px;cursor:pointer}
+.st-tab:hover{color:var(--ink);background:var(--bg)}
+.st-tab.on{color:var(--accent);background:var(--accent-wash)}
+.st-tab .short{display:none}
+.st-bar .sp{flex:1}
+.st-shell{flex:1 1 auto;display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);min-height:0}
+.st-form{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:20px 22px 40px}
+.st-form h2{font:800 22px var(--font-display);letter-spacing:-.02em;margin:0 0 4px}
+.st-form .lede{color:var(--ink-soft);font-size:14px;margin:0 0 18px;line-height:1.5}
+.st-form h3{font:700 15px var(--font-ui);margin:24px 0 10px;padding-top:16px;border-top:1px solid var(--line-soft)}
+.st-form h3:first-of-type{border-top:0;padding-top:0;margin-top:8px}
+.st-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.st-f{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:var(--ink-soft);min-width:0}
+.st-f.full{grid-column:1/-1}
+.st-f input,.st-f select,.st-f textarea{font:400 14px var(--font-ui);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+.st-f textarea{resize:vertical;min-height:70px;line-height:1.45}
+.st-f input:focus,.st-f select:focus,.st-f textarea:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+.st-f input[type=color]{padding:3px;height:38px}
+.st-hint{font-size:12.5px;color:var(--ink-soft);line-height:1.45;margin:6px 0 0}
+.st-img{display:grid;grid-template-columns:72px 1fr;gap:12px;align-items:center;margin:4px 0 10px}
+.st-img .thumbbox{width:72px;height:56px;border:1px dashed var(--line);border-radius:8px;display:grid;place-items:center;background:
+  repeating-conic-gradient(#f2f2f2 0 25%,#fff 0 50%) 0 0/12px 12px;overflow:hidden}
+.st-img .thumbbox img{max-width:100%;max-height:100%}
+.st-img .thumbbox span{font-size:11px;color:var(--ink-soft)}
+.st-img b{display:block;font-size:14px;margin-bottom:4px;color:var(--ink)}
+.st-img .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
+.st-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;
+  padding:8px 13px;font:600 14px var(--font-ui);cursor:pointer}
+.st-btn:hover{border-color:var(--accent);color:var(--accent)}
+.st-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.st-btn.primary:hover{filter:brightness(1.07);color:#fff}
+.st-btn.small{padding:5px 10px;font-size:13px}
+.st-btn.danger{color:var(--danger)}
+.st-check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);font-weight:500;margin:6px 0}
+.st-check input{width:16px;height:16px;accent-color:var(--accent)}
+.st-designs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.st-design{border:2px solid var(--line);border-radius:10px;background:#fff;padding:6px;cursor:pointer;text-align:center;font:600 12.5px var(--font-ui);color:#333}
+.st-design canvas{display:block;width:100%;height:auto;border-radius:4px;margin-bottom:5px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.st-design.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-wash)}
+.st-design.upload{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--ink-soft);min-height:120px;border-style:dashed}
+.st-design.upload svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.8}
+.st-seg{display:flex;background:var(--bg);border-radius:10px;padding:3px;gap:3px;margin:0 0 14px}
+.st-seg button{flex:1;border:0;background:none;padding:8px 6px;border-radius:8px;font:600 13.5px var(--font-ui);color:var(--ink-soft);cursor:pointer}
+.st-seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.st-items{display:flex;flex-direction:column;gap:10px}
+.st-item{border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;position:relative;background:var(--bg)}
+.st-item .st-f{font-size:12px}
+.st-item .desc{grid-column:1/-1}
+.st-item .x{position:absolute;right:6px;top:6px;border:0;background:none;color:var(--ink-soft);font-size:16px;cursor:pointer;padding:2px 6px}
+.st-item .x:hover{color:var(--danger)}
+.st-item .line-total{grid-column:1/-1;text-align:right;font-size:13px;color:var(--ink-soft)}
+.st-totals{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;font-size:14px}
+.st-totals div{display:flex;justify-content:space-between;padding:3px 0}
+.st-totals .grand{font:800 18px var(--font-display);color:var(--ink);border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+.st-preview{overflow:auto;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;padding:22px 20px 110px;gap:16px;position:relative}
+.st-pages{display:flex;flex-direction:column;gap:16px;align-items:center;width:100%}
+.st-pages canvas{background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);max-width:100%;height:auto}
+.st-actions{position:sticky;bottom:0;align-self:stretch;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:12px;
+  background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-top:1px solid var(--line);margin:auto -20px -110px}
+.st-status{font-size:13px;color:var(--ink-soft);min-height:18px;text-align:center}
+.st-status.bad{color:var(--danger)}
+.st-empty{color:var(--ink-soft);font-size:15px;margin-top:80px;text-align:center;max-width:30em}
+@media (max-width:900px){
+  .st-shell{grid-template-columns:1fr;overflow-y:auto}
+  .st-form{border-right:0;overflow:visible}
+  .st-preview{overflow:visible;padding-bottom:20px}
+  .st-actions{margin:0 -20px -20px}
+  .st-tabs{margin-left:0;overflow-x:auto}
+  .st-bar{gap:8px;padding:0 10px}
+  .st-bar .brand span.name{display:none}
+  .st-tab{padding:8px 9px;font-size:14px;white-space:nowrap}
+  .st-tab .long,.st-editpdf{display:none}
+  .st-tab .short{display:inline}
+  .st-shell{padding-bottom:96px}
+  .st-actions{position:fixed;left:0;right:0;bottom:0;margin:0;z-index:6;padding:8px 10px}
+  .st-actions .st-btn{flex:1;justify-content:center}
+}
+
 /* ---- landing ---- */
 #landing{min-height:100vh;display:flex;flex-direction:column;background:var(--bg)}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px;width:100%}
@@ -282,6 +367,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .lnav a{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:15px}
 .lnav a:hover{color:var(--ink)}
 .lnav .sp{flex:1}
+.lnav .navlink{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:15px}
+.lnav .navlink:hover{color:var(--ink)}
 .brand{font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.01em}
 .brand .mark{width:30px;height:30px;flex:0 0 auto}
 #docname{font:400 14px var(--font-ui);color:var(--ink-soft);letter-spacing:0}
@@ -430,6 +517,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button>
       <div class="sp"></div>
       <a href="#all-tools" class="opt">Tools</a>
+      <button class="linkbtn opt navlink" type="button" data-intent="create-invoice">Create invoice</button>
       <a href="#how" class="opt">How it works</a>
       <a href="#private" class="opt">Privacy</a>
       <a href="#faq" class="opt">Questions</a>
@@ -485,8 +573,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   <section class="section" id="all-tools">
     <div class="wrap">
       <h2>Pick what you need to do</h2>
-      <p class="sub">Every tool opens the same editor, so you can sign, stamp and fix text on one document and save once.</p>
+      <p class="sub">Create invoices and letters on your own letterhead, or open a PDF to sign, stamp and fix it. Everything stays on your device.</p>
       <div class="tools">
+      <button class="tool" type="button" data-intent="create-invoice"><span class="ti"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span><b>Invoice &amp; quotation</b><span>GST invoices, quotations and proformas with your logo, bank details and stamp.</span></button>
+      <button class="tool" type="button" data-intent="create-letterhead"><span class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16"/><circle cx="8" cy="5.5" r="1"/><path d="M8 12h8M8 15h8M8 18h5"/></svg></span><b>Letterhead</b><span>Pick a design or upload yours. Your logo and address fill in automatically.</span></button>
+      <button class="tool" type="button" data-intent="create-letter"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></span><b>Letter on letterhead</b><span>Type a letter and get a signed, stamped PDF on your letterhead.</span></button>
       <button class="tool" type="button" data-intent="edit"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span><b>Edit PDF text</b><span>Click a line and retype it. The original font and size are kept.</span></button>
       <button class="tool" type="button" data-intent="sign"><span class="ti"><svg viewBox="0 0 24 24"><path d="M3 17c3-4 5-9 7-9s-1 9 2 9 3-5 5-5 1 4 4 4"/><path d="M3 21h18"/></svg></span><b>Sign PDF</b><span>Draw, type or upload your signature. The paper background is removed.</span></button>
       <button class="tool" type="button" data-intent="stamp"><span class="ti"><svg viewBox="0 0 24 24"><path d="M9 3h6v5l-1.5 3h-3L9 8z"/><path d="M4 14h16v4H4z"/><path d="M6 21h12"/></svg></span><b>Add a stamp</b><span>Approved, Paid, Received, or your own company seal.</span></button>
@@ -536,6 +627,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <details><summary>Will edited text look like the rest of the document?</summary><p>The editor picks the closest matching font, size and weight. If it guesses wrong, use the B and Aa buttons on the text box to change weight and font.</p></details>
       <details><summary>Can I edit scanned documents and photos?</summary><p>Yes. Open the scan and click Make text editable. Recognition runs in your browser (about 10 MB downloads the first time). It can misread some characters, so check the words. English only for now.</p></details>
       <details><summary>Can I undo a change?</summary><p>Yes. Undo and Redo cover every change, including moves, resizes and text edits. Use Ctrl+Z and Ctrl+Y, or the buttons in the toolbar.</p></details>
+      <details><summary>Where are my company details and invoices saved?</summary><p>Only in your browser, on this device. Use Save settings file in Company profile to move them to another computer or share them with your team.</p></details>
       <details><summary>Does Whiteout permanently remove text?</summary><p>No. Whiteout and text edits cover the original visually, but the old text can still be inside the file. Don't rely on them to remove confidential information.</p></details>
       <details><summary>Which browsers are supported?</summary><p>Current versions of Chrome, Edge, Firefox and Safari, on desktop and mobile.</p></details>
     </div></div>
@@ -545,7 +637,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <div class="wrap">
       <div class="cols">
         <div><button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button><p style="margin:12px 0 0;max-width:28em">A private PDF editor that runs in your browser.</p></div>
-        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
+        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="create-invoice">Invoice &amp; quotation</button><button class="linkbtn" type="button" data-intent="create-letterhead">Letterhead</button><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
         <div><h4>Help</h4><a href="#how">How it works</a><a href="#faq">Questions</a><a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">Report a problem</a></div>
         <div><h4>Legal</h4><a href="about.html">About</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
       </div>
@@ -553,6 +645,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     </div>
   </footer>
 </div>
+
+<!-- ================= CREATE (letterheads, invoices) — built by studio.js ================= -->
+<div id="studio" hidden></div>
 
 <!-- ================= EDITOR ================= -->
 <div id="app" hidden>
@@ -3166,20 +3261,50 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   });
 
   // ---------------- landing <-> editor ----------------
+  // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
+  var studioLoading = null;
+  function showStudio(tab, push) {
+    closeMenus();
+    $("landing").hidden = true; $("app").hidden = true; $("studio").hidden = false;
+    document.body.classList.add("in-editor");
+    if (push !== false && location.hash !== "#create") history_push("#create");
+    if (!studioLoading) studioLoading = new Promise(function (ok, bad) {
+      var sc = document.createElement("script"); sc.src = "studio.js"; sc.onload = ok;
+      sc.onerror = function () { bad(new Error("The Create tools did not load. Check your connection and try again.")); };
+      document.head.appendChild(sc);
+    });
+    studioLoading.then(function () { window.PWStudio.open(tab); })["catch"](function (e) {
+      studioLoading = null;
+      $("studio").innerHTML = '<p style="padding:40px;font-size:16px">' + esc(e.message) + '</p>';
+    });
+  }
+  window.PW = {
+    openBytes:function (bytes, name) {
+      $("studio").hidden = true;
+      return openFile(new File([bytes], name || "document.pdf", { type:"application/pdf" }));
+    },
+    processImage:function (src, opts) { return processImage(src, opts); },
+    readFile:function (f) { return readFile(f); },
+    home:function () { showLanding(); },
+    say:function (m, bad) { say(m, bad); }
+  };
   function showEditor() {
+    $("studio").hidden = true;
     $("landing").hidden = true; $("app").hidden = false;
     document.body.classList.add("in-editor");
     if (location.hash !== "#edit") history_push("#edit");
   }
   function showLanding() {
     closeMenus();
-    $("app").hidden = true; $("landing").hidden = false;
+    $("app").hidden = true; $("studio").hidden = true; $("landing").hidden = false;
     document.body.classList.remove("in-editor");
-    if (location.hash === "#edit") history_push(location.pathname + location.search);
+    if (location.hash === "#edit" || location.hash === "#create") history_push(location.pathname + location.search);
     window.scrollTo(0, 0);
   }
   function history_push(url) { try { window.history.pushState(null, "", url); } catch (e) {} }
   window.addEventListener("popstate", function () {
+    if (location.hash === "#create") { showStudio(null, false); return; }
+    $("studio").hidden = true;
     if (location.hash === "#edit" && pdfDoc) { $("landing").hidden = true; $("app").hidden = false; document.body.classList.add("in-editor"); }
     else if (location.hash !== "#edit") { $("app").hidden = true; $("landing").hidden = false; document.body.classList.remove("in-editor"); }
   });
@@ -3246,6 +3371,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     b.addEventListener("click", function () {
       var it = b.getAttribute("data-intent");
       if (it === "pics") { openPicDialog("new"); return; }
+      if (/^create-/.test(it)) { showStudio(it.slice(7)); return; }
       pendingIntent = it === "edit" ? null : it;
       $("fileOpen").click();
     });
@@ -3351,6 +3477,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   // ---------------- boot ----------------
   // Start on the landing page; the editor opens when a file is chosen.
   if (location.hash === "#edit") history_push(location.pathname + location.search);
+  if (location.hash === "#create") showStudio(null, false);
   if (!pdfjsLib || !PDFLib) {
     say("The PDF engine did not load. Check your connection and reload.", true);
     alertBad("The PDF engine did not load. Check your connection and reload.");

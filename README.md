@@ -23,6 +23,13 @@ Live: https://pdf-workbench.onrender.com
 - Apply changes asks for the file name; Chrome and Edge open the system Save As dialog so you can pick the folder
 - Installable (PWA) and works offline after the first visit; PDFs can be opened with it from the desktop when installed
 
+## Create (letterheads, letters, invoices)
+
+- **Company profile**, saved only in the browser: name, address, state, GSTIN, PAN, CIN, logo, signature and stamp (background removed), brand colour, bank details and UPI ID. Export/import a settings file to share with a team.
+- **Letterheads**: six built-in designs (Classic, Modern, Bold band, Side strip, Minimal, Elegant) filled from the profile, or upload your own letterhead (PDF or image) and set its header and footer heights. Download a blank letterhead, write a letter on it (with signature and stamp), or put it behind every page of an existing PDF.
+- **Invoices, quotations, proforma invoices**: automatic numbering per financial year (INV/2026-27/001), saved clients, HSN/SAC, GST rates 0–40%, CGST + SGST or IGST from the supplier state and place of supply, discount, round off, amount in words (lakh/crore), bank details, UPI QR code for the total, signature and stamp, three table layouts, multi-page with repeated headers. Download, or open in the editor for further changes.
+- Note: businesses that must issue GST e-invoices (IRN and QR from the Invoice Registration Portal) need their accounting software for that; this tool doesn't connect to the portal.
+
 ## Files
 
 | Path | What it is |
@@ -31,6 +38,8 @@ Live: https://pdf-workbench.onrender.com
 | `vendor/` | pdf.js and pdf-lib, served from this site (CDN only as fallback) |
 | `fonts/` | Self-hosted Instrument Sans, Bricolage Grotesque, Dancing Script |
 | `icons/`, `manifest.webmanifest` | App icons, social preview image, install manifest |
+| `studio.js` | Create section: profile, letterheads, letters, invoices (loaded on first use) |
+| `vendor/fontkit.min.js`, `vendor/fonts/`, `vendor/qrcode.js` | Unicode font (₹) embedding and UPI QR codes for generated documents |
 | `sw.js` | Service worker: offline support, network-first for pages |
 | `privacy.html`, `terms.html`, `about.html` | Legal and about pages |
 | `robots.txt`, `sitemap.xml` | Search engines |
