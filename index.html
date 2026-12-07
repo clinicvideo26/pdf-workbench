@@ -107,7 +107,16 @@ button,input,select,textarea{font:inherit;color:inherit}
 .thumb{border:1px solid var(--line);border-radius:6px;background:#fff;padding:4px;cursor:pointer;position:relative}
 .thumb.active{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-wash)}
 .thumb.gone{opacity:.3}
-.thumb canvas{display:block;width:100%;height:auto;border-radius:3px}
+.thumb canvas{display:block;width:100%;height:auto;border-radius:3px;pointer-events:none}
+.thumb{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.thumb.lifted{opacity:.45}
+.thumb.drop-before::before,.thumb.drop-after::after{content:"";position:absolute;left:-2px;right:-2px;height:4px;border-radius:2px;background:var(--accent);z-index:3}
+.thumb.drop-before::before{top:-7px}
+.thumb.drop-after::after{bottom:-7px}
+.thumb-ghost{position:fixed;z-index:200;pointer-events:none;opacity:.92;transform:rotate(-2deg) scale(1.03);
+  box-shadow:0 12px 30px rgba(0,0,0,.35);border-radius:6px;background:#fff;padding:4px}
+.thumb-ghost canvas{display:block;width:100%;height:auto}
+body.thumb-dragging,body.thumb-dragging *{cursor:grabbing!important}
 .thumb-n{position:absolute;left:6px;bottom:28px;background:rgba(10,12,18,.72);color:#fff;
   font-family:var(--font-mono);font-size:10px;padding:1px 5px;border-radius:4px}
 .thumb-ops{display:flex;gap:2px;justify-content:center;margin-top:4px}
@@ -393,6 +402,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 }
 
 @media (max-width:900px){
+  .thumb{touch-action:pan-x}
+  .thumb.drop-before::before,.thumb.drop-after::after{top:-2px;bottom:-2px;left:auto;right:auto;width:4px;height:auto}
+  .thumb.drop-before::before{left:-7px}
+  .thumb.drop-after::after{right:-7px}
   body{overflow:auto}
   body.in-editor{overflow:hidden}
   .shell,.shell.panel-open{grid-template-columns:1fr}
@@ -1227,7 +1240,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   }
   function snapshot() {
     var st = pages.map(function (p) {
-      return { ref:p, rot:p.rot, deleted:p.deleted, hidden:plainCopy(p.hidden), objs:plainCopy(p.objs) };
+      return { ref:p, src:p.src, rot:p.rot, deleted:p.deleted, hidden:plainCopy(p.hidden), objs:plainCopy(p.objs) };   // src: page order is part of the key
     });
     return { st:st, key:snapKey(st) };
   }
@@ -1478,9 +1491,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         function (e) { e.stopPropagation(); meta.deleted = !meta.deleted; draw(); });
       if (meta.deleted) d.classList.add("on");
       ops.appendChild(d); li.appendChild(ops);
+      li.title = "Drag to reorder";
       li.addEventListener("click", function () {
+        if (thumbDragJustEnded) return;
         if (meta.el) meta.el.sheet.scrollIntoView({ behavior:"smooth", block:"start" });
       });
+      li.addEventListener("pointerdown", function (e) { thumbPointerDown(e, i, li); });
       list.appendChild(li);
       return pdfDoc.getPage(meta.src + 1).then(function (pg) {
         var total = (pg.rotate + meta.rot) % 360;
@@ -1496,6 +1512,102 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var b = document.createElement("button");
     b.className = "iconbtn"; b.type = "button"; b.textContent = g; b.title = t;
     b.addEventListener("click", fn); return b;
+  }
+  // Drag a thumbnail to reorder pages. Pointer events (not HTML drag-and-drop) so it works with
+  // mouse, pen and touch; on phones the list is horizontal and a long press starts the drag.
+  var thumbDragJustEnded = false;
+  function movePage(from, to) {          // "to" is the index the page should end up at
+    if (to === from || to < 0 || to >= pages.length) return;
+    var m = pages.splice(from, 1)[0]; pages.splice(to, 0, m);
+    draw();
+    say("Moved page " + (from + 1) + " to position " + (to + 1) + ".");
+  }
+  function thumbPointerDown(e, from, li) {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    var list = $("thumbs");
+    var horiz = getComputedStyle(list).flexDirection === "row";
+    var scroller = horiz ? list : list.parentElement;
+    var touch = e.pointerType === "touch";
+    var sx = e.clientX, sy = e.clientY, started = false, ghost = null, target = from, pressTimer = 0, scrollTimer = 0;
+    var lastX = sx, lastY = sy;
+    function clearMarks() {
+      Array.prototype.forEach.call(list.children, function (c) { c.classList.remove("drop-before", "drop-after"); });
+    }
+    function start() {
+      started = true;
+      li.classList.add("lifted"); document.body.classList.add("thumb-dragging");
+      var r = li.getBoundingClientRect();
+      ghost = document.createElement("div"); ghost.className = "thumb-ghost";
+      ghost.style.width = r.width + "px";
+      var src = li.querySelector("canvas"), cv = document.createElement("canvas");
+      cv.width = src.width; cv.height = src.height; cv.getContext("2d").drawImage(src, 0, 0);
+      ghost.appendChild(cv); document.body.appendChild(ghost);
+      ghost._dx = sx - r.left; ghost._dy = sy - r.top;
+      place(lastX, lastY);
+      if (navigator.vibrate && touch) { try { navigator.vibrate(15); } catch (er) {} }
+    }
+    function place(x, y) {
+      ghost.style.left = (x - ghost._dx) + "px"; ghost.style.top = (y - ghost._dy) + "px";
+      // where would it land? compare with the midpoints of the other thumbnails
+      var kids = list.children, pos = horiz ? x : y, slot = kids.length;
+      for (var k = 0; k < kids.length; k++) {
+        var b = kids[k].getBoundingClientRect(), mid = horiz ? b.left + b.width / 2 : b.top + b.height / 2;
+        if (pos < mid) { slot = k; break; }
+      }
+      target = slot > from ? slot - 1 : slot;           // index after removing the dragged page
+      clearMarks();
+      if (target !== from) {
+        if (slot < kids.length) kids[slot].classList.add("drop-before");
+        else kids[kids.length - 1].classList.add("drop-after");
+      }
+      // auto-scroll the page list near its edges
+      var sr = scroller.getBoundingClientRect(), edge = 40, v = 0;
+      if (horiz) { if (x < sr.left + edge) v = -12; else if (x > sr.right - edge) v = 12; }
+      else { if (y < sr.top + edge) v = -12; else if (y > sr.bottom - edge) v = 12; }
+      clearInterval(scrollTimer);
+      if (v) scrollTimer = setInterval(function () {
+        if (horiz) scroller.scrollLeft += v; else scroller.scrollTop += v;
+        place(lastX, lastY);
+      }, 16);
+    }
+    function move(ev) {
+      lastX = ev.clientX; lastY = ev.clientY;
+      var dist = Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy);
+      if (!started) {
+        if (touch) { if (dist > 10) finish(false); return; }    // a swipe: let the list scroll
+        if (dist > 6) start(); else return;
+      }
+      ev.preventDefault();
+      place(ev.clientX, ev.clientY);
+    }
+    function finish(drop) {
+      clearTimeout(pressTimer); clearInterval(scrollTimer);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("keydown", esc, true);
+      if (!started) return;
+      started = false;
+      li.classList.remove("lifted"); document.body.classList.remove("thumb-dragging");
+      if (ghost) ghost.remove();
+      clearMarks();
+      thumbDragJustEnded = true; setTimeout(function () { thumbDragJustEnded = false; }, 0);
+      if (drop) movePage(from, target);
+    }
+    function up() { finish(true); }
+    function cancel() { finish(false); }
+    function esc(ev) { if (ev.key === "Escape") { ev.stopPropagation(); finish(false); } }
+    // once a touch drag has started, stop the browser from scrolling the list instead
+    function noScroll(ev) { if (started) ev.preventDefault(); }
+    if (touch) {
+      pressTimer = setTimeout(start, 350);                               // long press on phones
+      li.addEventListener("touchmove", noScroll, { passive:false });
+      setTimeout(function rm() { if (started) { setTimeout(rm, 300); return; } li.removeEventListener("touchmove", noScroll); }, 400);
+    }
+    window.addEventListener("pointermove", move, { capture:true, passive:false });
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", cancel, true);
+    window.addEventListener("keydown", esc, true);
   }
   function swap(i, d) {
     var j = i + d; if (j < 0 || j >= pages.length) return;
