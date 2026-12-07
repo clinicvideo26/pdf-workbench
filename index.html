@@ -531,6 +531,18 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   </div>
 </div>
 
+<div class="scrim" id="saveScrim" hidden>
+  <div class="modal">
+    <h2>Save your PDF</h2>
+    <label class="field"><span>File name</span><input type="text" id="saveName" spellcheck="false" autocomplete="off"></label>
+    <p class="hint" style="margin-top:6px">It goes to your browser's Downloads folder. To pick a folder every time, turn on "Ask where to save each file" in your browser's download settings.</p>
+    <div class="modal-ops">
+      <button class="btn" type="button" id="saveCancel">Cancel</button>
+      <button class="btn primary" type="button" id="saveGo">Save</button>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
@@ -1434,27 +1446,80 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   }
 
+  // ---------------- choosing where to save ----------------
+  // Asks for the file name (and, in Chrome/Edge, the folder) BEFORE the PDF is built: the browser
+  // only allows its Save dialog straight after a click. Resolves to a target with write(bytes),
+  // or null if the user cancelled. Inside claude.ai the host's own download hook is used instead.
+  function pdfName(n, fallback) {
+    n = (n || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || fallback || "edited.pdf";
+    return /\.pdf$/i.test(n) ? n : n + ".pdf";
+  }
+  function chooseSaveTarget(suggested) {
+    suggested = pdfName(suggested);
+    if (downloads) {
+      return Promise.resolve({ name:suggested, write:function (bytes) {
+        return downloads.save({ filename:suggested, data:new Blob([bytes], { type:"application/pdf" }) })
+          ["catch"](function (err) {
+            var c = err && err.code;
+            if (c === "declined") { var e = new Error("cancelled"); e.cancelled = true; throw e; }
+            if (c === "host_unavailable") { browserDownload(suggested, bytes); return; }
+            throw err;
+          });
+      } });
+    }
+    var native = typeof window.showSaveFilePicker === "function";
+    var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
+    if (native && !inFrame) {
+      return window.showSaveFilePicker({
+        suggestedName:suggested,
+        types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }]
+      }).then(function (h) {
+        return { name:h.name, write:function (bytes) {
+          return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); });
+        } };
+      }, function (err) {
+        if (err && err.name === "AbortError") return null;      // user closed the dialog
+        return askName(suggested);                               // blocked (policy, iframe): our own box
+      });
+    }
+    return askName(suggested);
+  }
+  function askName(suggested) {
+    return new Promise(function (resolve) {
+      var box = $("saveName"); box.value = suggested;
+      $("saveScrim").hidden = false;
+      setTimeout(function () { box.focus(); box.setSelectionRange(0, suggested.replace(/\.pdf$/i, "").length); }, 30);
+      function done(ok) {
+        $("saveScrim").hidden = true;
+        $("saveGo").onclick = $("saveCancel").onclick = box.onkeydown = $("saveScrim").onpointerdown = null;
+        if (!ok) { resolve(null); return; }
+        var n = pdfName(box.value, suggested);
+        resolve({ name:n, write:function (bytes) { browserDownload(n, bytes); return Promise.resolve(); } });
+      }
+      $("saveGo").onclick = function () { done(true); };
+      $("saveCancel").onclick = function () { done(false); };
+      box.onkeydown = function (e) {
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(true); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+      };
+      $("saveScrim").onpointerdown = function (e) { if (e.target === this) done(false); };
+    });
+  }
+
   function save() {
     if (busy) return;
-    busy = true; say("Building the file…");
-    build().then(function (bytes) {
-      var name = ($("outName").value || "edited.pdf").trim();
-      if (!/\.pdf$/i.test(name)) name += ".pdf";
-      if (!downloads) {
-        browserDownload(name, bytes);
-        busy = false; say("Saved " + name);
-        return;
-      }
-      return downloads.save({ filename:name, data:new Blob([bytes], { type:"application/pdf" }) })
-        .then(function () { busy = false; say("Saved " + name); })
-        ["catch"](function (err) {
-          busy = false;
-          var c = err && err.code;
-          if (c === "declined") say("Save cancelled.");
-          else if (c === "host_unavailable") { browserDownload(name, bytes); say("Saved " + name); }
-          else say("Could not save: " + ((err && err.message) || c), true);
-        });
-    })["catch"](function (e) { busy = false; say("Export failed: " + (e.message || e), true); });
+    busy = true;
+    chooseSaveTarget($("outName").value || "edited.pdf").then(function (t) {
+      if (!t) { busy = false; say("Save cancelled."); return; }
+      $("outName").value = t.name;
+      say("Building the file…");
+      return build().then(function (bytes) { return t.write(bytes); })
+        .then(function () { busy = false; say("Saved " + t.name); });
+    })["catch"](function (e) {
+      busy = false;
+      if (e && e.cancelled) say("Save cancelled.");
+      else say("Could not save: " + ((e && e.message) || e), true);
+    });
   }
 
   // ---------------- find & replace ----------------
@@ -2472,25 +2537,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     });
   }
 
-  function deliverPdf(name, bytes) {
-    if (downloads) {
-      return downloads.save({ filename:name, data:new Blob([bytes], { type:"application/pdf" }) })
-        ["catch"](function (err) { if (!err || err.code !== "declined") browserDownload(name, bytes); });
-    }
-    browserDownload(name, bytes);
-    return Promise.resolve();
-  }
-
   function runPics(action) {
     if (!pics.length) { picError("Add at least one image."); return; }
     var btns = [$("picUse"), $("picDownload")];
     btns.forEach(function (b) { b.disabled = true; });
     picError(""); say("Making the PDF…");
     var n = pics.length;
-    picsToPdf().then(function (bytes) {
+    var target = action === "download" ? chooseSaveTarget("images.pdf") : Promise.resolve(true);
+    target.then(function (t) {
+      if (!t) { btns.forEach(function (b) { b.disabled = false; }); say("Save cancelled."); return; }
+      return picsToPdf().then(function (bytes) {
       if (action === "download") {
-        return deliverPdf("images.pdf", bytes).then(function () {
-          closePicDialog(); say("Saved images.pdf (" + n + (n === 1 ? " page)." : " pages)."));
+        return t.write(bytes).then(function () {
+          closePicDialog(); say("Saved " + t.name + " (" + n + (n === 1 ? " page)." : " pages)."));
         });
       }
       if (picMode === "append") {
@@ -2512,6 +2571,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         // The user opened photos in the editor to change them: read the text now rather
         // than waiting for them to find the "Make text editable" button.
         return scannedPages().then(function (list) { if (list.length) runOcr(list); });
+      });
       });
     })["catch"](function (e) {
       busy = false; picError("Could not make the PDF: " + (e.message || e)); say("Could not make the PDF.", true);
@@ -2666,6 +2726,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       closeMenus();
+      if (!$("saveScrim").hidden) { $("saveCancel").click(); return; }   // before picScrim: it can sit on top of it
       if (!$("sigScrim").hidden) { closeSig(); return; }
       if (!$("imgScrim").hidden) { closeImgDialog(); return; }
       if (!$("picScrim").hidden) { closePicDialog(); return; }
