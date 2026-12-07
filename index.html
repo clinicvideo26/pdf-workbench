@@ -1500,6 +1500,71 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     lines.forEach(function (L) { L.runs.sort(function (a, b) { return a.x - b.x; }); });
     return lines;
   }
+  // Text lines in the rendered page image under a drag: rows of dark pixels form a band per printed
+  // line (table rules, which fill a whole row, are ignored). Returns bands in page units with the
+  // horizontal extent of the ink inside the drag, extended to whole words.
+  function inkBands(meta, x, y, w, h, Ld) {
+    var cv = meta.el && meta.el.sheet.querySelector("canvas");
+    if (!cv || !cv.width) return [];
+    var k = cv.width / meta.dw;                          // canvas pixels per page unit
+    var thin = h < 6, cy = thin ? (Ld.sy + (Ld.cy || Ld.sy)) / 2 : y + h / 2;
+    var reach = thin ? 14 : 6;                           // look this far above/below for the line
+    var X0 = Math.max(0, Math.floor((x - 40) * k)), X1 = Math.min(cv.width, Math.ceil((x + w + 40) * k));
+    var Y0 = Math.max(0, Math.floor((y - reach) * k)), Y1 = Math.min(cv.height, Math.ceil((y + h + reach) * k));
+    var W = X1 - X0, Hh = Y1 - Y0; if (W < 4 || Hh < 4) return [];
+    var d;
+    try { d = cv.getContext("2d").getImageData(X0, Y0, W, Hh).data; } catch (e) { return []; }
+    var lum = new Float32Array(W * Hh), hist = new Uint32Array(256);
+    for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
+      var L = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; lum[j] = L; hist[L | 0]++;
+    }
+    var acc = 0, bg = 255;                               // paper = 85th percentile brightness
+    for (var v = 0; v < 256; v++) { acc += hist[v]; if (acc >= lum.length * 0.85) { bg = v; break; } }
+    var cut = Math.min(bg * 0.62, 170);
+    var dx0 = Math.max(0, Math.floor((x - 0.5) * k) - X0), dx1 = Math.min(W, Math.ceil((x + w + 0.5) * k) - X0);
+    var rows = new Uint8Array(Hh);
+    for (var r = 0; r < Hh; r++) {
+      var n = 0, nAll = 0;
+      for (var c = 0; c < W; c++) if (lum[r * W + c] < cut) { nAll++; if (c >= dx0 && c < dx1) n++; }
+      if (nAll > W * 0.8) continue;                      // a ruled line, not text
+      if (n >= Math.max(1, (dx1 - dx0) * 0.01)) rows[r] = 1;
+    }
+    var bands = [], start = -1, gap = 0, last = -1, maxGap = Math.max(1, Math.round(k * 0.6));
+    for (r = 0; r <= Hh; r++) {
+      if (r < Hh && rows[r]) { if (start < 0) start = r; gap = 0; last = r; }
+      else if (start >= 0 && (++gap > maxGap || r === Hh)) { bands.push([start, last]); start = -1; gap = 0; }
+    }
+    bands = bands.filter(function (b) { return (b[1] - b[0] + 1) / k >= 3; })          // specks and dots
+                 .map(function (b) { return { t:(b[0] + Y0) / k, b:(b[1] + 1 + Y0) / k, r0:b[0], r1:b[1] }; });
+    if (!bands.length) return [];
+    var pick;
+    if (thin || h < Math.min.apply(null, bands.map(function (B) { return B.b - B.t; })) * 1.6) {
+      bands.sort(function (a, b) {
+        function dist(B) { return cy < B.t ? B.t - cy : cy > B.b ? cy - B.b : 0; }
+        return dist(a) - dist(b);
+      });
+      pick = [bands[0]];
+      if (thin && (cy < bands[0].t - reach || cy > bands[0].b + reach)) return [];
+    } else {
+      pick = bands.filter(function (B) { return B.b > y && B.t < y + h; });
+    }
+    var out = [];
+    pick.forEach(function (B) {
+      var cols = new Uint8Array(W);
+      for (var r2 = B.r0; r2 <= B.r1; r2++) for (var c2 = 0; c2 < W; c2++) if (lum[r2 * W + c2] < cut) cols[c2] = 1;
+      var Hpx = B.r1 - B.r0 + 1, wordGap = Math.max(2, Math.round(Hpx * 0.45));
+      var a = -1, z = -1;
+      for (c2 = dx0; c2 < dx1; c2++) if (cols[c2]) { if (a < 0) a = c2; z = c2; }
+      if (a < 0) return;
+      var g2 = 0;                                        // grow to the ends of the words touched
+      for (c2 = a - 1; c2 >= 0; c2--) { if (cols[c2]) { a = c2; g2 = 0; } else if (++g2 > wordGap) break; }
+      g2 = 0;
+      for (c2 = z + 1; c2 < W; c2++) { if (cols[c2]) { z = c2; g2 = 0; } else if (++g2 > wordGap) break; }
+      out.push({ t:B.t, b:B.b, x0:(a + X0) / k, x1:(z + 1 + X0) / k });
+    });
+    return out;
+  }
+
   function markText(idx, Ld, x, y, w, h, color, lw) {
     var meta = pages[idx];
     var startTop = Ld.sy <= (Ld.cy || Ld.sy);
@@ -1546,7 +1611,21 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       made++;
     });
     if (made) { if (made > 1) { sel = null; renderObjs(idx); } return; }
-    // no text under the drag (e.g. a scan): follow the drag
+    // no text layer (a scan or photo): find the printed letters in the page image instead
+    var bands = inkBands(meta, x, y, w, h, Ld);
+    if (bands.length) {
+      bands.forEach(function (B) {
+        var H = B.b - B.t, thick = Math.max(0.6, Math.round(H * 0.08 * 100) / 100);
+        if (tool === "highlight") add(idx, { t:"highlight", x:B.x0 - 1, y:B.t - H * 0.12, w:B.x1 - B.x0 + 2, h:H * 1.24, color:color, v2:true });
+        else if (tool === "underline") {
+          var uy = B.b + Math.max(H * 0.1, thick);
+          add(idx, { t:"underline", x:B.x0, y:B.t, w:B.x1 - B.x0, h:uy - B.t, color:color, lw:thick, v2:true });
+        } else add(idx, { t:"strike", x:B.x0, y:B.t, w:B.x1 - B.x0, h:H * 1.04, color:color, lw:thick, v2:true });   // line at 52% of the letters
+      });
+      if (bands.length > 1) { sel = null; renderObjs(idx); }
+      return;
+    }
+    // nothing printed under the drag: follow the drag
     if (tool === "highlight") {
       add(idx, { t:"highlight", x:x, y:y, w:w, h:Math.max(h, 8), color:color, v2:true });
     } else {
