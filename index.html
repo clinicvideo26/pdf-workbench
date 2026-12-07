@@ -226,6 +226,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .btn.apply{background:var(--ok);border-color:var(--ok);color:#fff}
 .btn.apply:hover{filter:brightness(1.08);color:#fff;border-color:var(--ok)}
 .panel-x{float:right;border:0;background:none;cursor:pointer;font-size:16px;line-height:1;color:var(--ink-soft)}
+.ocrbar{flex:0 0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 16px;font-size:13px;
+  background:var(--accent-wash);border-bottom:1px solid var(--line);color:var(--ink)}
+.ocrbar[hidden]{display:none}
+.ocrbar #ocrMsg{flex:1 1 260px}
+.ocrbar .panel-x{float:none}
+.ocrdot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:0 0 auto}
 
 /* ---- landing ---- */
 #landing{min-height:100vh;display:flex;flex-direction:column}
@@ -327,6 +333,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <div class="feat"><h3>Shapes &amp; whiteout</h3><p>Rectangles, ellipses, lines and arrows. White out anything you need hidden.</p></div>
       <div class="feat"><h3>Stamps &amp; images</h3><p>Approved, Paid, Received and more, dated today. Or upload your own stamp, logo or photo.</p></div>
       <div class="feat"><h3>Organise pages</h3><p>Rotate, remove and reorder pages, or append another PDF.</p></div>
+      <div class="feat"><h3>Edit scanned documents</h3><p>Scans and photos have no real text. One click recognises it so you can edit lines like a normal PDF.</p></div>
       <div class="feat" id="jpg-to-pdf"><h3>JPG to PDF</h3><p>Turn photos or scans into one PDF: one image per page, in the order you choose. <button class="linkbtn" type="button" data-pics>Convert images</button></p></div>
     </div>
   </section>
@@ -372,7 +379,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <details><summary>Is my file uploaded anywhere?</summary><p>No. The PDF is opened and saved entirely in your browser. Nothing is sent to a server, so there is nothing for us to store or delete.</p></details>
     <details><summary>Is it free?</summary><p>Yes. There are no accounts, no limits per day, and no watermark.</p></details>
     <details><summary>Can I change the existing text?</summary><p>Yes. Click a line and type. The edited line is written in Helvetica, so it may look slightly different from the original font.</p></details>
-    <details><summary>Does it work on scanned documents?</summary><p>A scanned PDF is a picture of a page, so it has no text to click. You can still add text on top, white out, annotate and sign.</p></details>
+    <details><summary>Does it work on scanned documents?</summary><p>Yes. Open the scan and click <b>Make text editable</b>. The text is recognised in your browser (the first time it downloads about 10 MB), then you can click any line and change it. Recognition can misread some words, so check them. English only for now.</p></details>
     <details><summary>Which browsers are supported?</summary><p>Current versions of Chrome, Edge, Firefox and Safari, on desktop and mobile.</p></details>
   </section>
 
@@ -400,6 +407,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   <label>Text size <input type="range" id="fontSize" min="6" max="48" value="12"><span class="val" id="fontSizeV">12</span></label>
   <label>Zoom <input type="range" id="zoom" min="50" max="200" step="10" value="100"><span class="val" id="zoomV">100%</span></label>
   <p class="hint" id="toolHint">Click any existing text to edit it. Click empty space to add new text.</p>
+</div>
+
+<div class="ocrbar" id="ocrBar" hidden>
+  <span class="ocrdot"></span><span id="ocrMsg"></span>
+  <button class="btn sm primary" type="button" id="ocrGo">Make text editable</button>
+  <button class="panel-x" type="button" id="ocrX" title="Dismiss">✕</button>
 </div>
 
 <div class="shell" id="shell">
@@ -587,13 +600,14 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       var old = pages; pages = [];
       for (var i = 0; i < doc.numPages; i++) {
         var p = keep && old[i] ? old[i] : null;
-        pages.push({ src:i, rot:p?p.rot:0, deleted:p?p.deleted:false, objs:p?p.objs:[], hidden:p?p.hidden:{} });
+        pages.push({ src:i, rot:p?p.rot:0, deleted:p?p.deleted:false, objs:p?p.objs:[], hidden:p?p.hidden:{}, ocr:p?p.ocr:null });
       }
-      if (!keep) { history = []; undoState(); }
+      if (!keep) { history = []; undoState(); ocrDismissed = false; }
       if (name) $("docname").textContent = "· " + name;
       return readFields();
     }).then(draw).then(function () {
       busy = false; say(pages.length + (pages.length === 1 ? " page" : " pages") + " loaded");
+      checkScanned();
     })["catch"](function (e) { busy = false; say("Could not open that file: " + (e.message || e), true); });
   }
 
@@ -671,14 +685,15 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     runs.forEach(function (r) {
       var p = cur && cur.last;
       var same = p && Math.abs(r.yb - p.yb) < 0.3 * p.h && Math.abs(r.h - p.h) < 0.15 * p.h &&
-                 r.font === p.font && r.bold === p.bold && r.italic === p.italic;
+                 r.font === p.font && r.bold === p.bold && r.italic === p.italic && !r.ocr && !p.ocr;
       var gap = p ? r.x - (p.x + p.w) : 0;
       var bullet = p && /^[\u25cf\u2022\u25aa\u25cb\u25e6\u25a0\u25a1\u2013\u2014\-\u27a2\u2023\u2043\uf0b7\uf0a7]$/.test(p.str.trim());
       if (same && !bullet && gap > -0.5 * p.h && gap < 2.2 * p.h) {
         if (gap > 0.12 * p.h && !/\s$/.test(cur.str) && !/^\s/.test(r.str)) cur.str += " ";
         cur.str += r.str; cur.ids.push(r.i); cur.w = Math.max(cur.w, r.x + r.w - cur.x); cur.last = r;
       } else {
-        cur = { ids:[r.i], x:r.x, yb:r.yb, w:r.w, h:r.h, str:r.str, font:r.font, bold:r.bold, italic:r.italic, last:r };
+        cur = { ids:[r.i], x:r.x, yb:r.yb, w:r.w, h:r.h, str:r.str, font:r.font, bold:r.bold, italic:r.italic, last:r,
+                ink:r.ink, bgc:r.bgc, ocr:!!r.ocr };
         lines.push(cur);
       }
     });
@@ -695,10 +710,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     (o.runs || (o.run !== undefined ? [o.run] : [])).forEach(function (k) { delete hd[k]; });
   }
   function textFromLine(l, text) {
-    return { t:"text", run:l.ids[0], runs:l.ids.slice(), bg:true,
-      x:l.x - 1, y:l.yb - l.h, w:l.w + 2, h:l.h * 1.2,
-      wo:{ x:l.x - 1.5, y:l.yb - l.h * 1.02, w:l.w + 3.5, h:l.h * 1.3 },
-      text:text, size:l.h, color:"#16181d", font:l.font, bold:l.bold, italic:l.italic };
+    // scanned lines: cover with the paper's own colour and write in the ink's colour, so the edit blends in
+    var wo = l.ocr ? { x:l.x - 2.5, y:l.yb - l.h * 0.98, w:l.w + 5, h:l.h * 1.32, color:l.bgc }
+                   : { x:l.x - 1.5, y:l.yb - l.h * 1.02, w:l.w + 3.5, h:l.h * 1.3 };
+    return { t:"text", run:l.ids[0], runs:l.ids.slice(), bg:!l.ocr,
+      x:l.x - 1, y:l.yb - l.h, w:l.w + 2, h:l.h * 1.2, wo:wo,
+      text:text, size:l.h, color:l.ink || "#16181d", font:l.font, bold:l.bold, italic:l.italic };
   }
 
   // clickable text runs, positioned over the canvas
@@ -749,6 +766,22 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       s.dataset.run = i;
       tl.appendChild(s);
     });
+    // lines recognised on a scanned page (OCR), stored in page units for the rotation they were read at
+    if (meta.ocr && meta.ocr.total !== meta.total) meta.ocr = null;
+    if (meta.ocr) meta.ocr.lines.forEach(function (L, k) {
+      var id = 100000 + k;
+      var run = { i:id, x:L.x, yb:L.yb, w:L.w, h:L.size, str:L.str, font:L.font, bold:L.bold, italic:false,
+                  ink:L.ink, bgc:L.bg, ocr:true };
+      meta.runs.push(run);
+      if (meta.hidden[id]) return;
+      var s2 = document.createElement("span");
+      s2.textContent = L.str;
+      s2.style.left = L.x * scale + "px"; s2.style.top = (L.yb - L.size) * scale + "px";
+      s2.style.fontSize = L.size * scale + "px"; s2.style.height = L.size * 1.18 * scale + "px";
+      s2.style.width = L.w * scale + "px"; s2.style.overflow = "hidden";
+      s2.dataset.run = id;
+      tl.appendChild(s2);
+    });
     meta.lines = groupLines(meta.runs);
   }
 
@@ -763,6 +796,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     meta.objs.forEach(function (o) {
       if (o.t !== "text" || !o.wo) return;
       var c = document.createElement("div"); c.className = "cover";
+      if (o.wo.color) c.style.background = o.wo.color;
       c.style.left = o.wo.x * scale + "px"; c.style.top = o.wo.y * scale + "px";
       c.style.width = o.wo.w * scale + "px"; c.style.height = o.wo.h * scale + "px";
       ol.appendChild(c);
@@ -1327,7 +1361,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     } else if (o.t === "text") {
       if (o.wo) {
         var w = box(o.wo.x, o.wo.y, o.wo.w, o.wo.h, rot, pw, ph);
-        pg.drawRectangle({ x:w.x, y:w.y, width:w.w, height:w.h, color:PDFLib.rgb(1,1,1) });
+        pg.drawRectangle({ x:w.x, y:w.y, width:w.w, height:w.h, color:o.wo.color ? hex(o.wo.color) : PDFLib.rgb(1,1,1) });
       }
       var f = font.pick(o);
       (o.text || "").split("\n").forEach(function (ln, i) {
@@ -1904,6 +1938,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   (function () {
     addGroup("Text", "text", [
       { tool:"text", label:"Edit & add text" },
+      { label:"Make scanned text editable (OCR)", action:function () { ocrDismissed = false; runOcr(); } },
       { label:"Find & replace", action:function () { openPanel("grpFind"); setTimeout(function () { $("findV").focus(); }, 30); } }
     ]);
     addGroup("Forms", "forms", [{ label:"Fill form fields", action:function () { openPanel("grpForms"); } }]);
@@ -1935,6 +1970,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       if ($("shell").classList.contains("panel-open")) closePanel(); else openPanel();
     });
     $("panelClose").addEventListener("click", closePanel);
+    $("ocrGo").addEventListener("click", function () { runOcr(); });
+    $("ocrX").addEventListener("click", function () { if (!ocrRunning) { ocrDismissed = true; $("ocrBar").hidden = true; } });
     setTool("text");
   })();
 
@@ -1956,6 +1993,182 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     unhide(h.page, h.o);
     sel = null; undoState(); draw();
   });
+
+  // ---------------- OCR: make scanned pages editable ----------------
+  // Runs in the browser (Tesseract). The engine and English data (~10 MB) download once, on first use;
+  // the document itself is never uploaded.
+  var OCR = {
+    lib:"https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js",
+    worker:"https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js",
+    core:"https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1",
+    lang:"https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int"
+  };
+  var ocrWorker = null, ocrRunning = false, ocrDismissed = false, ocrStage = "";
+
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var sc = document.createElement("script"); sc.src = src; sc.async = true;
+      sc.onload = res; sc.onerror = function () { rej(new Error("Could not download the text-recognition engine. Check your connection.")); };
+      document.head.appendChild(sc);
+    });
+  }
+  function ocrEngine(progress) {
+    if (ocrWorker) return Promise.resolve(ocrWorker);
+    var ready = window.Tesseract ? Promise.resolve() : loadScript(OCR.lib);
+    return ready.then(function () {
+      return window.Tesseract.createWorker("eng", 1, {
+        workerPath:OCR.worker, corePath:OCR.core, langPath:OCR.lang,
+        logger:function (m) { if (m && m.status === "recognizing text") progress(m.progress || 0); }
+      });
+    }).then(function (w) { ocrWorker = w; return w; });
+  }
+
+  function hasText(meta) {
+    var n = 0; (meta.runs || []).forEach(function (r) { if (!r.ocr && r.str.trim()) n += r.str.trim().length; });
+    return n >= 20;
+  }
+  // A page counts as scanned only if it has (almost) no real text AND draws a picture that covers
+  // a good part of the page. Blank pages and text pages with a small logo are left alone.
+  function pageHasBigImage(meta) {
+    if (meta.bigImage !== undefined) return Promise.resolve(meta.bigImage);
+    return pdfDoc.getPage(meta.src + 1).then(function (pg) {
+      return pg.getOperatorList().then(function (ops) {
+        var O = pdfjsLib.OPS, stack = [], ctm = [1, 0, 0, 1, 0, 0], big = false;
+        var vw = pg.view[2] - pg.view[0], vh = pg.view[3] - pg.view[1];
+        function mul(a, b) { return [a[0]*b[0]+a[2]*b[1], a[1]*b[0]+a[3]*b[1], a[0]*b[2]+a[2]*b[3], a[1]*b[2]+a[3]*b[3], a[0]*b[4]+a[2]*b[5]+a[4], a[1]*b[4]+a[3]*b[5]+a[5]]; }
+        for (var i = 0; i < ops.fnArray.length && !big; i++) {
+          var fn = ops.fnArray[i], a = ops.argsArray[i];
+          if (fn === O.save) stack.push(ctm.slice());
+          else if (fn === O.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+          else if (fn === O.transform) ctm = mul(ctm, a);
+          else if (fn === O.paintImageXObject || fn === O.paintJpegXObject || fn === O.paintInlineImageXObject || fn === O.paintImageXObjectRepeat) {
+            var area = Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]);   // image unit square -> page area
+            if (area > vw * vh * 0.25) big = true;
+          }
+        }
+        meta.bigImage = big; return big;
+      });
+    })["catch"](function () { meta.bigImage = false; return false; });
+  }
+  function scannedPages() {
+    var cand = [];
+    pages.forEach(function (m, i) { if (!m.deleted && m.el && !hasText(m) && !m.ocr) cand.push(i); });
+    return Promise.all(cand.map(function (i) { return pageHasBigImage(pages[i]); })).then(function (flags) {
+      return cand.filter(function (_, k) { return flags[k]; });
+    });
+  }
+  function checkScanned() {
+    var bar = $("ocrBar"); if (!bar || !pdfDoc) return;
+    if (ocrRunning) return;
+    scannedPages().then(function (list) { showScanBar(list); });
+  }
+  function showScanBar(list) {
+    var bar = $("ocrBar");
+    if (!list.length || ocrDismissed) { bar.hidden = true; return; }
+    var all = list.length === pages.filter(function (m) { return !m.deleted; }).length;
+    var nums = list.map(function (i) { return i + 1; });
+    var which = nums.length <= 4 ? nums.join(", ").replace(/, (\d+)$/, " and $1") : nums.length + " pages";
+    $("ocrMsg").textContent = all
+      ? "This looks like a scanned document, so its text can't be edited yet."
+      : (nums.length === 1 ? "Page " + which + " is a picture (scan or image)" : "Pages " + which + " are pictures (scans or images)") +
+        ", so " + (nums.length === 1 ? "its" : "their") + " text can't be edited yet.";
+    $("ocrGo").hidden = false; $("ocrGo").disabled = false;
+    bar.hidden = false;
+  }
+
+  function hexOf(r, g, b) { return "#" + [r, g, b].map(function (v) { return ("0" + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); }).join(""); }
+
+  // Paper and ink colours around one recognised line (canvas pixels).
+  function lineColours(ctx, bb, W, H) {
+    var x0 = Math.max(0, bb.x0 - 4), y0 = Math.max(0, bb.y0 - 4), x1 = Math.min(W, bb.x1 + 4), y1 = Math.min(H, bb.y1 + 4);
+    var d = ctx.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data, px = [];
+    var step = Math.max(1, Math.floor(d.length / 4 / 4000));
+    for (var i = 0; i < d.length; i += 4 * step) px.push([0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2], d[i], d[i+1], d[i+2]]);
+    px.sort(function (a, b) { return a[0] - b[0]; });
+    function avg(a) { var r = 0, g = 0, b2 = 0; a.forEach(function (p) { r += p[1]; g += p[2]; b2 += p[3]; }); var n = Math.max(1, a.length); return hexOf(r / n, g / n, b2 / n); }
+    var nInk = Math.max(1, Math.floor(px.length * 0.035));   // the darkest few % = the ink's core, not its soft edges
+    return { ink:avg(px.slice(0, nInk)), bg:avg(px.slice(Math.floor(px.length * 0.55))) };
+  }
+
+  // Pick the standard font (Times/Helvetica, regular/bold) whose width best matches the scan,
+  // then nudge the size so the edited line takes the same space.
+  var measureCtx = null;
+  function guessFont(str, size, width) {
+    measureCtx = measureCtx || document.createElement("canvas").getContext("2d");
+    var best = null;
+    [["serif", false], ["serif", true], ["sans", false], ["sans", true]].forEach(function (c) {
+      measureCtx.font = (c[1] ? "700 " : "400 ") + size + "px " + CSS_FONT[c[0]];
+      var w = measureCtx.measureText(str).width, err = Math.abs(Math.log(Math.max(1, w) / Math.max(1, width)));
+      if (!best || err < best.err) best = { font:c[0], bold:c[1], w:w, err:err };
+    });
+    var k = Math.max(0.85, Math.min(1.15, width / Math.max(1, best.w)));
+    return { font:best.font, bold:best.bold, size:size * k };
+  }
+
+  function ocrPage(idx, onProgress) {
+    var meta = pages[idx];
+    return pdfDoc.getPage(meta.src + 1).then(function (pg) {
+      var S = Math.max(1.5, Math.min(3, 2000 / meta.dw));
+      var vp = pg.getViewport({ scale:S, rotation:meta.total });
+      var c = document.createElement("canvas"); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      var x = c.getContext("2d", { willReadFrequently:true }); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+      return pg.render({ canvasContext:x, viewport:vp }).promise.then(function () {
+        return ocrEngine(onProgress).then(function (w) { return w.recognize(c, {}, { blocks:true, text:false, hocr:false, tsv:false }); });
+      }).then(function (res) {
+        var lines = [];
+        (res.data.blocks || []).forEach(function (bl) { (bl.paragraphs || []).forEach(function (pa) { (pa.lines || []).forEach(function (l) {
+          var str = (l.text || "").replace(/\s+/g, " ").trim();
+          if (!str || l.confidence < 35 || !/[A-Za-z0-9]/.test(str)) return;
+          var bb = l.bbox, rowH = (l.rowAttributes && l.rowAttributes.row_height) || (bb.y1 - bb.y0);
+          var baseY = (l.baseline && l.baseline.has_baseline) ? (l.baseline.y0 + l.baseline.y1) / 2 : bb.y1;
+          var size = rowH * 1.1 / S, wid = (bb.x1 - bb.x0) / S;
+          if (size < 4 || size > 120) return;
+          var col = lineColours(x, bb, c.width, c.height), f = guessFont(str, size, wid);
+          lines.push({ x:bb.x0 / S, yb:baseY / S, w:wid, size:f.size, str:str, font:f.font, bold:f.bold, ink:col.ink, bg:col.bg });
+        }); }); });
+        meta.ocr = { total:meta.total, lines:lines };
+        return lines.length;
+      });
+    });
+  }
+
+  function runOcr(list) {
+    if (ocrRunning) return;
+    if (!list) {
+      // from the menu: scanned pages first; otherwise any page without real text that shows a picture
+      return scannedPages().then(function (l) {
+        if (!l.length) { say("No scanned pages found: this PDF's text can already be edited. Click any line."); $("ocrBar").hidden = true; return; }
+        runOcr(l);
+      });
+    }
+    ocrRunning = true;
+    var bar = $("ocrBar"); bar.hidden = false; $("ocrGo").hidden = true;
+    var found = 0, firstTime = !ocrWorker;
+    function msg(t) { $("ocrMsg").textContent = t; say(t); }
+    msg(firstTime ? "Getting text recognition ready (about 10 MB, first time only)…" : "Reading text…");
+    var chain = Promise.resolve();
+    list.forEach(function (idx, k) {
+      chain = chain.then(function () {
+        msg("Reading text on page " + (idx + 1) + (list.length > 1 ? " (" + (k + 1) + " of " + list.length + ")" : "") + "…");
+        return ocrPage(idx, function (p) {
+          $("ocrMsg").textContent = "Reading text on page " + (idx + 1) + (list.length > 1 ? " (" + (k + 1) + " of " + list.length + ")" : "") + "… " + Math.round(p * 100) + "%";
+        }).then(function (n) { found += n; });
+      });
+    });
+    chain.then(function () { return draw(); }).then(function () {
+      ocrRunning = false;
+      $("ocrMsg").textContent = found
+        ? "Done: " + found + " lines found. Click any line to edit it. Check the words: recognition can misread some."
+        : "No readable text was found on " + (list.length === 1 ? "this page" : "these pages") + ".";
+      say(found ? found + " lines are now editable." : "No readable text found.", !found);
+      $("ocrGo").hidden = true;
+      setTimeout(function () { if (!ocrRunning) $("ocrBar").hidden = true; }, 9000);
+    })["catch"](function (e) {
+      ocrRunning = false;
+      $("ocrMsg").textContent = (e && e.message) || "Text recognition failed.";
+      $("ocrGo").hidden = false; $("ocrGo").textContent = "Try again"; say("Text recognition failed.", true);
+    });
+  }
 
   // ---------------- JPG / PNG to PDF ----------------
   var pics = [], picMode = "new";   // picMode: "new" = make a new PDF, "append" = add pages to the open PDF
