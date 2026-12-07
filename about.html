@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>About · PDF Workbench</title>
+<meta name="description" content="About PDF Workbench, a private PDF editor that runs entirely in your browser.">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://pdf-workbench.onrender.com/about.html">
+<meta name="theme-color" content="#0f7b5f">
+<style>
+@font-face{font-family:'Instrument Sans';font-weight:400;font-display:swap;src:url(fonts/instrument-sans-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-weight:600;font-display:swap;src:url(fonts/instrument-sans-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Bricolage Grotesque';font-weight:200 800;font-display:swap;src:url(fonts/bricolage-grotesque.woff2) format('woff2')}
+:root{--bg:#eef0ec;--panel:#fff;--ink:#1b1f2a;--soft:#5b6170;--line:#d6dad3;--accent:#0f7b5f}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--panel:#1c2027;--ink:#e8ebef;--soft:#9aa1ad;--line:#2e343d;--accent:#4fc39d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 'Instrument Sans',system-ui,sans-serif}
+.nav{border-bottom:1px solid var(--line)}
+.nav div,.main,.foot div{max-width:760px;margin:0 auto;padding:0 24px}
+.nav div{display:flex;align-items:center;justify-content:space-between;height:64px}
+.brand{display:inline-flex;align-items:center;gap:8px;font:700 19px 'Bricolage Grotesque',sans-serif;color:var(--ink);text-decoration:none}
+.mark{width:30px;height:30px}
+.cta{background:var(--ink);color:var(--bg);padding:9px 18px;border-radius:999px;text-decoration:none;font-weight:600;font-size:15px}
+.cta:hover{background:var(--accent);color:#fff}
+.main{padding-top:56px;padding-bottom:72px}
+h1{font:800 clamp(34px,5vw,48px)/1.02 'Bricolage Grotesque',sans-serif;letter-spacing:-.03em;margin:0 0 10px}
+.updated{color:var(--soft);margin:0 0 36px}
+h2{font:700 22px 'Bricolage Grotesque',sans-serif;letter-spacing:-.01em;margin:38px 0 8px}
+p,li{color:var(--ink)} ul{padding-left:22px} li{margin-bottom:6px}
+a{color:var(--accent);text-underline-offset:3px}
+.foot{border-top:1px solid var(--line);background:var(--panel);padding:24px 0;color:var(--soft);font-size:14px}
+.foot div{display:flex;gap:20px;flex-wrap:wrap}
+.foot a{color:var(--soft)}
+:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header class="nav"><div><a class="brand" href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#1b1f2a"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="#ffe45c"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="#ffe45c"/><path d="M10 25h12" stroke="#ffe45c" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</a><a class="cta" href="./">Open the editor</a></div></header>
+<main class="main">
+<h1>About PDF Workbench</h1>
+<p class="updated">A private PDF editor for everyday paperwork</p>
+<p>Most online PDF editors work by uploading your file to their servers. That's a poor fit for contracts, invoices, medical papers and anything else you would rather keep to yourself.</p>
+<p>PDF Workbench takes a different approach. The whole editor runs inside your browser: the PDF is read, changed and saved on your own device. It's free, needs no account, and adds no watermark.</p>
+
+<h2>What you can do</h2>
+<ul>
+  <li>Edit existing text, keeping the original font and size as closely as possible</li>
+  <li>Add text, images, stamps, highlights, shapes and whiteout</li>
+  <li>Sign by drawing, typing or uploading a photo of your signature</li>
+  <li>Fill PDF forms</li>
+  <li>Merge PDFs, and rotate, reorder or remove pages</li>
+  <li>Convert JPG and PNG images to PDF</li>
+  <li>Edit scanned documents with on-device text recognition</li>
+</ul>
+
+<h2>How it works</h2>
+<p>PDF Workbench is built on open-source libraries: PDF.js for displaying pages, pdf-lib for writing the edited file, and Tesseract for reading text in scans. After your first visit it can also be installed as an app and used offline.</p>
+
+<h2>Feedback</h2>
+<p>Found a bug or want a feature? Tell us on the <a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">issue page</a>.</p>
+</main>
+<footer class="foot"><div><a href="./">Home</a><a href="about.html">About</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a><a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">Report a problem</a></div></footer>
+</body>
+</html>

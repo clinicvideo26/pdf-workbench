@@ -3,30 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>PDF Workbench</title>
-<meta name="description" content="Edit PDFs in your browser: change existing text, annotate, sign, fill forms, reorder pages. Nothing is uploaded.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=Dancing+Script:wght@600&display=swap">
+<title>PDF Workbench: free PDF editor that never uploads your file</title>
+<meta name="description" content="Free online PDF editor that works in your browser. Edit existing text, sign, add stamps, fill forms, merge and reorder pages, convert JPG to PDF and edit scanned PDFs. Your files never leave your device.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0f7b5f">
+<link rel="canonical" href="https://pdf-workbench.onrender.com/">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PDF Workbench">
+<meta property="og:title" content="PDF Workbench: edit any PDF without uploading it">
+<meta property="og:description" content="Edit text, sign, stamp, fill forms and fix scanned pages, free, in your browser. Your files never leave your device.">
+<meta property="og:url" content="https://pdf-workbench.onrender.com/">
+<meta property="og:image" content="https://pdf-workbench.onrender.com/icons/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/instrument-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PDF Workbench","url":"https://pdf-workbench.onrender.com/","applicationCategory":"BusinessApplication","operatingSystem":"Any","browserRequirements":"Requires a modern browser","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"description":"Free online PDF editor that runs in your browser: edit text, sign, stamp, fill forms, merge pages, JPG to PDF and edit scanned documents. Files never leave your device."}</script>
+<style>
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/instrument-sans-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/instrument-sans-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/instrument-sans-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/instrument-sans-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Bricolage Grotesque';font-style:normal;font-weight:200 800;font-stretch:75% 100%;font-display:swap;src:url(fonts/bricolage-grotesque.woff2) format('woff2-variations'),url(fonts/bricolage-grotesque.woff2) format('woff2')}
+@font-face{font-family:'Dancing Script';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/dancing-script-latin-600-normal.woff2) format('woff2')}
+</style>
 <style>
 :root{box-sizing:border-box}
 img{max-width:100%}
 [hidden]:not([hidden=until-found i]){display:none!important}
 /* Layout: toolbar across the top, page rail left, continuous page scroll centre, inspector right. */
 :root{
-  --bg:#f4f5f7; --panel:#fff; --ink:#16181d; --ink-soft:#5e6472;
-  --line:#dfe2e8; --line-soft:#ecedf1;
-  --accent:#2f5bd0; --accent-ink:#fff; --accent-wash:#e8eefc;
-  --warn:#b4541a; --danger:#b3261e; --ok:#1d6b45;
-  --shadow:0 1px 2px rgba(16,20,30,.07),0 8px 24px rgba(16,20,30,.07);
-  --font-ui:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
-  --font-display:'Space Grotesk','Inter',system-ui,sans-serif;
+  --bg:#eef0ec; --panel:#fff; --ink:#1b1f2a; --ink-soft:#5b6170;
+  --line:#d6dad3; --line-soft:#e6e9e3;
+  --accent:#0f7b5f; --accent-ink:#fff; --accent-wash:#e2f1ea;
+  --hl:#ffe45c;
+  --warn:#b4541a; --danger:#b3261e; --ok:#0f7b5f;
+  --shadow:0 1px 2px rgba(27,31,42,.07),0 8px 24px rgba(27,31,42,.08);
+  --font-ui:'Instrument Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --font-display:'Bricolage Grotesque','Instrument Sans',system-ui,sans-serif;
   --font-mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   --r:8px;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#15171c; --panel:#1d2026; --ink:#e9ebf0; --ink-soft:#9aa1b1;
-  --line:#2f343e; --line-soft:#262a32;
-  --accent:#7fa0f5; --accent-ink:#11141a; --accent-wash:#222a3d;
-  --warn:#e39a62; --danger:#f0837b; --ok:#6cc69b;
+  --bg:#14171c; --panel:#1c2027; --ink:#e8ebef; --ink-soft:#9aa1ad;
+  --line:#2e343d; --line-soft:#252a31;
+  --accent:#4fc39d; --accent-ink:#0d1714; --accent-wash:#1b2e28;
+  --warn:#e39a62; --danger:#f0837b; --ok:#3aa883;
   --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35);
   color-scheme:dark;
 }}
@@ -239,46 +265,132 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .ocrdot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:0 0 auto}
 
 /* ---- landing ---- */
-#landing{min-height:100vh;display:flex;flex-direction:column}
-.lnav{display:flex;align-items:center;gap:22px;padding:14px max(20px,env(safe-area-inset-left,0px));
-  background:var(--panel);border-bottom:1px solid var(--line)}
-.lnav a{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:14px}
-.lnav a:hover{color:var(--accent)}
+#landing{min-height:100vh;display:flex;flex-direction:column;background:var(--bg)}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px;width:100%}
+.lnav{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line-soft)}
+.lnav .wrap{display:flex;align-items:center;gap:26px;height:64px}
+.lnav a{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:15px}
+.lnav a:hover{color:var(--ink)}
 .lnav .sp{flex:1}
-.hero{text-align:center;padding:64px 20px 40px}
-.hero .tag{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
-  color:var(--accent);background:var(--accent-wash);padding:4px 10px;border-radius:999px;margin-bottom:16px}
-.hero h1{font-family:var(--font-display);font-size:clamp(30px,5vw,48px);line-height:1.08;letter-spacing:-.02em;margin:0 0 14px}
-.hero p.lead{font-size:18px;color:var(--ink-soft);margin:0 auto 30px;max-width:560px}
-.drop{max-width:620px;margin:0 auto;border:2px dashed var(--line);border-radius:16px;background:var(--panel);
-  padding:38px 20px 28px;transition:border-color .15s,background .15s}
+.brand{font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.01em}
+.brand .mark{width:30px;height:30px;flex:0 0 auto}
+#docname{font:400 14px var(--font-ui);color:var(--ink-soft);letter-spacing:0}
+.bar .brand{font-size:17px}
+.bar .brand .mark{width:26px;height:26px}
+.btn-cta{display:inline-flex;align-items:center;gap:9px;background:var(--ink);color:var(--panel);border:0;border-radius:999px;
+  padding:10px 18px;font:600 15px var(--font-ui);cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn-cta:hover{background:var(--accent);color:#fff}
+.hero{padding:64px 0 72px}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center}
+.hero h1{font-family:var(--font-display);font-weight:800;font-size:clamp(40px,6vw,68px);line-height:.98;letter-spacing:-.035em;margin:0 0 22px}
+.hero h1 .hl{background:linear-gradient(transparent 58%,var(--hl) 58%,var(--hl) 92%,transparent 92%);
+  background-size:0% 100%;background-repeat:no-repeat;animation:sweep .9s .35s cubic-bezier(.6,.1,.2,1) forwards;color:inherit}
+@keyframes sweep{to{background-size:100% 100%}}
+.hero p.lead{font-size:19px;line-height:1.55;color:var(--ink-soft);margin:0 0 30px;max-width:33em}
+.drop{border:2px dashed var(--line);border-radius:18px;background:var(--panel);padding:26px 26px 22px;
+  transition:border-color .15s,background .15s;max-width:520px}
 .drop.hot{border-color:var(--accent);background:var(--accent-wash)}
-.upload{display:inline-flex;align-items:center;gap:10px;background:var(--ok);color:#fff;border:0;border-radius:10px;
-  padding:16px 34px;font-size:17px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(29,107,69,.25)}
-.upload:hover{filter:brightness(1.08)}
+.upload{display:inline-flex;align-items:center;gap:12px;background:var(--accent);color:#fff;border:0;border-radius:12px;
+  padding:17px 30px;font:600 18px var(--font-ui);cursor:pointer;box-shadow:0 6px 18px rgba(15,123,95,.28);width:100%;justify-content:center}
+.upload:hover{filter:brightness(1.07)}
 .upload svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.drop .or{margin:14px 0 0;color:var(--ink-soft);font-size:14px}
-.linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:500;cursor:pointer;text-decoration:underline;
-  text-underline-offset:3px}
-.trust{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;margin:22px 0 0;font-size:13px;color:var(--ink-soft)}
-.trust span::before{content:"✓ ";color:var(--ok);font-weight:700}
-.section{max-width:980px;margin:0 auto;padding:46px 20px;width:100%}
-.section h2{font-family:var(--font-display);font-size:26px;letter-spacing:-.01em;margin:0 0 8px;text-align:center}
-.section .sub{color:var(--ink-soft);text-align:center;margin:0 0 30px}
-.feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
-.feat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
-.feat h3{font-size:15px;margin:0 0 6px}
-.feat p{margin:0;font-size:13px;color:var(--ink-soft)}
-.howto{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px}
-.howto .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px}
-.howto h3{font-family:var(--font-display);font-size:18px;margin:0 0 12px}
-.howto ol{margin:0 0 16px;padding-left:20px;font-size:14px}
-.howto li{margin-bottom:7px}
-.faq details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-bottom:10px}
-.faq summary{cursor:pointer;font-weight:600}
-.faq details p{margin:10px 0 0;color:var(--ink-soft);font-size:14px}
-.lfoot{margin-top:auto;border-top:1px solid var(--line);background:var(--panel);padding:22px 20px;text-align:center;
-  font-size:13px;color:var(--ink-soft)}
+.drop .or{margin:14px 0 0;color:var(--ink-soft);font-size:14px;text-align:center}
+.drop .alts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 18px;margin-top:12px;font-size:14px}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;
+  text-decoration-thickness:1.5px;text-underline-offset:4px}
+.linkbtn:hover{color:var(--ink)}
+.trust{display:flex;gap:20px;flex-wrap:wrap;margin:20px 0 0;font-size:14px;color:var(--ink-soft)}
+.trust span{display:inline-flex;align-items:center;gap:7px}
+.trust svg{width:16px;height:16px;stroke:var(--accent);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* the paper on the right: a live, editable miniature of what the tool does */
+.desk{position:relative;padding:18px 10px 30px}
+.paper{position:relative;background:#fff;color:#1b1f2a;border-radius:4px;padding:34px 36px 30px;transform:rotate(1.6deg);
+  box-shadow:0 1px 0 #e5e7e2,0 24px 50px -18px rgba(27,31,42,.35),0 2px 6px rgba(27,31,42,.08);font:13px/1.55 'Instrument Sans',sans-serif}
+.paper::before{content:"";position:absolute;inset:8px -8px -8px 8px;background:#f7f8f5;border-radius:4px;z-index:-1;transform:rotate(-3deg);
+  box-shadow:0 10px 30px -12px rgba(27,31,42,.25)}
+.paper h3{font:700 19px 'Bricolage Grotesque',sans-serif;margin:0 0 2px;letter-spacing:-.01em}
+.paper .from{color:#6b7180;font-size:12px;margin:0 0 18px}
+.paper dl{display:grid;grid-template-columns:auto 1fr;gap:5px 18px;margin:0 0 18px}
+.paper dt{color:#6b7180}
+.paper dd{margin:0;font-weight:600}
+.paper .edit{outline:1.5px solid #0f7b5f;outline-offset:2px;border-radius:2px;background:rgba(15,123,95,.06);cursor:text;padding:0 2px;caret-color:#0f7b5f}
+.paper .edit:focus{background:rgba(15,123,95,.12)}
+.paper .tip{position:absolute;right:28px;top:118px;transform:translateX(105%);background:#1b1f2a;color:#fff;font-size:12px;font-weight:600;
+  padding:6px 10px;border-radius:8px;white-space:nowrap;pointer-events:none}
+.paper .tip::before{content:"";position:absolute;left:-5px;top:50%;margin-top:-5px;border:5px solid transparent;border-left:0;border-right-color:#1b1f2a}
+.paper table{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:22px}
+.paper th{text-align:left;color:#6b7180;font-weight:500;border-bottom:1px solid #e3e5e0;padding:6px 0}
+.paper td{padding:7px 0;border-bottom:1px solid #f0f1ee}
+.paper td:last-child,.paper th:last-child{text-align:right}
+.paper .mark-hl{background:linear-gradient(transparent 12%,#ffe45c 12%,#ffe45c 88%,transparent 88%)}
+.paper .foot{display:flex;justify-content:space-between;align-items:flex-end}
+.paper .sig{font:600 30px 'Dancing Script',cursive;color:#1d3fa0;line-height:1;border-bottom:1px solid #c9ccc6;padding:0 6px 4px}
+.paper .sig small{display:block;font:12px 'Instrument Sans',sans-serif;color:#6b7180;padding-top:6px}
+.paper .stamp{font:800 20px 'Bricolage Grotesque',sans-serif;color:#0f7b5f;border:3px solid #0f7b5f;border-radius:6px;padding:4px 12px;
+  transform:rotate(-11deg);opacity:.85;letter-spacing:.04em}
+
+.section{padding:76px 0}
+.section + .section{padding-top:0}
+.section h2{font-family:var(--font-display);font-weight:800;font-size:clamp(28px,3.6vw,40px);letter-spacing:-.025em;line-height:1.05;margin:0 0 10px;max-width:20ch}
+.section .sub{color:var(--ink-soft);font-size:17px;margin:0 0 34px;max-width:40em}
+.tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.tool{display:grid;grid-template-columns:44px 1fr;gap:4px 16px;align-items:start;text-align:left;background:var(--panel);border:0;
+  border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:24px 22px;cursor:pointer;color:var(--ink);font:inherit;position:relative}
+.tool:hover{background:var(--accent-wash)}
+.tool:hover .ti{background:var(--accent);color:#fff}
+.tool .ti{grid-row:span 2;width:44px;height:44px;border-radius:12px;background:var(--bg);display:grid;place-items:center;color:var(--ink);transition:background .15s,color .15s}
+.tool .ti svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tool b{font:700 17px var(--font-display);letter-spacing:-.01em}
+.tool span{color:var(--ink-soft);font-size:14px;line-height:1.5}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:34px;counter-reset:s;list-style:none;margin:0;padding:0}
+.steps li{counter-increment:s;padding-top:58px;position:relative}
+.steps li::before{content:counter(s);position:absolute;top:0;left:0;width:42px;height:42px;border-radius:50%;border:2px solid var(--ink);
+  display:grid;place-items:center;font:800 18px var(--font-display)}
+.steps li:not(:last-child)::after{content:"";position:absolute;top:21px;left:54px;right:-22px;border-top:2px dashed var(--line)}
+.steps h3{font:700 19px var(--font-display);margin:0 0 6px;letter-spacing:-.01em}
+.steps p{margin:0;color:var(--ink-soft);font-size:15px;line-height:1.55}
+.private{background:var(--ink);color:#e9ece6;border-radius:24px;padding:56px;display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center}
+.private h2{color:#fff;margin:0 0 14px}
+.private p{color:#b9bfb7;font-size:17px;line-height:1.6;margin:0}
+.private ul{list-style:none;margin:0;padding:0;display:grid;gap:18px}
+.private li{display:grid;grid-template-columns:28px 1fr;gap:12px;font-size:15px;line-height:1.5;color:#d5d9d2}
+.private li b{color:#fff;display:block;font-size:16px}
+.private li svg{width:24px;height:24px;stroke:var(--hl);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-top:2px}
+.faq{max-width:760px}
+.faq details{border-bottom:1px solid var(--line);padding:18px 0}
+.faq summary{cursor:pointer;font:600 17px var(--font-ui);list-style:none;display:flex;justify-content:space-between;gap:20px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";font:500 24px/1 var(--font-display);color:var(--ink-soft);transition:transform .2s}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{margin:10px 0 0;color:var(--ink-soft);font-size:15px;line-height:1.6}
+.lfoot{margin-top:auto;border-top:1px solid var(--line);background:var(--panel);padding:44px 0 28px;font-size:14px;color:var(--ink-soft)}
+.lfoot .cols{display:grid;grid-template-columns:1.6fr repeat(3,1fr);gap:28px}
+.lfoot h4{font:600 14px var(--font-ui);color:var(--ink);margin:0 0 12px}
+.lfoot a,.lfoot .linkbtn{display:block;color:var(--ink-soft);text-decoration:none;margin:0 0 8px;font-weight:400}
+.lfoot a:hover,.lfoot .linkbtn:hover{color:var(--accent)}
+.lfoot .linkbtn{text-decoration:none;text-align:left}
+.lfoot .legal{border-top:1px solid var(--line-soft);margin-top:30px;padding-top:18px;font-size:13px}
+:focus-visible{outline:2.5px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.hero h1 .hl{animation:none;background-size:100% 100%}*{transition:none!important}}
+@media (max-width:960px){
+  .hero .wrap{grid-template-columns:1fr;gap:40px}
+  .desk{max-width:460px;margin:0 auto}
+  .paper .tip{display:none}
+  .tools{grid-template-columns:1fr 1fr}
+  .private{grid-template-columns:1fr;padding:36px 28px}
+  .lfoot .cols{grid-template-columns:1fr 1fr}
+}
+@media (max-width:640px){
+  .lnav a.opt{display:none}
+  .hero{padding:36px 0 48px}
+  .tools{grid-template-columns:1fr}
+  .steps{grid-template-columns:1fr;gap:26px}
+  .steps li:not(:last-child)::after{display:none}
+  .section{padding:52px 0}
+  .paper{padding:24px 22px}
+}
 
 @media (max-width:900px){
   body{overflow:auto}
@@ -300,101 +412,139 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
 <!-- ================= LANDING ================= -->
 <div id="landing">
-  <nav class="lnav">
-    <button class="brand" type="button" data-home><span class="logo">PW</span>PDF Workbench</button>
-    <div class="sp"></div>
-    <a href="#how-edit">Edit PDF</a>
-    <a href="#how-sign" class="opt">Sign PDF</a>
-    <a href="#features" class="opt">Features</a>
-    <a href="#jpg-to-pdf" data-pics>JPG to PDF</a>
-    <a href="#faq">FAQ</a>
+  <nav class="lnav" aria-label="Main">
+    <div class="wrap">
+      <button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button>
+      <div class="sp"></div>
+      <a href="#all-tools" class="opt">Tools</a>
+      <a href="#how" class="opt">How it works</a>
+      <a href="#private" class="opt">Privacy</a>
+      <a href="#faq" class="opt">Questions</a>
+      <button class="btn-cta" type="button" data-upload>Open a PDF</button>
+    </div>
   </nav>
 
   <header class="hero">
-    <div class="tag">Free · No sign-up</div>
-    <h1>Edit PDF files online.<br>Fill &amp; sign PDF.</h1>
-    <p class="lead">Change text, add images and shapes, fill forms and sign, right in your browser. Your file never leaves your device.</p>
-    <div class="drop" id="dropZone">
-      <button class="upload" type="button" id="btnUpload">
-        <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Upload PDF file
-      </button>
-      <p class="or">or drop a PDF here &nbsp;·&nbsp;
-        <button class="linkbtn" type="button" id="btnBlank">Start with a blank document</button> &nbsp;·&nbsp;
-        <button class="linkbtn" type="button" id="btnSample">Try a sample</button></p>
-      <p class="or picline">Have photos or scans? <button class="linkbtn" type="button" data-pics>Convert JPG to PDF</button></p>
+    <div class="wrap">
+      <div>
+        <h1>Edit any PDF <span class="hl">without uploading&nbsp;it.</span></h1>
+        <p class="lead">Change the existing text, sign, stamp, fill forms and fix scanned pages. It all happens in your browser, so your documents stay on your computer.</p>
+        <div class="drop" id="dropZone">
+          <button class="upload" type="button" id="btnUpload">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Open a PDF
+          </button>
+          <p class="or">or drop a PDF anywhere on this page</p>
+          <div class="alts">
+            <button class="linkbtn" type="button" id="btnSample">Try with a sample</button>
+            <button class="linkbtn" type="button" data-pics>Convert JPG to PDF</button>
+            <button class="linkbtn" type="button" id="btnBlank">Start a blank page</button>
+          </div>
+        </div>
+        <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Free, no sign-up</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>No watermark</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Works on phone and desktop</span></div>
+      </div>
+
+      <div class="desk" aria-label="Example of an edited document">
+        <div class="paper">
+          <h3>Tax invoice</h3>
+          <p class="from">Kaveri Traders, Vijayawada</p>
+          <dl>
+            <dt>Invoice no.</dt><dd>KT-2041</dd>
+            <dt>Due date</dt><dd><span class="edit" contenteditable="true" spellcheck="false" id="demoEdit">15 January 2027</span></dd>
+          </dl>
+          <span class="tip">Click and type to try it</span>
+          <table>
+            <thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead>
+            <tbody>
+              <tr><td>Quartz grit, 25 kg bag</td><td>40</td><td>₹ 18,000</td></tr>
+              <tr><td>Freight</td><td>1</td><td>₹ 2,500</td></tr>
+              <tr><td><b>Total</b></td><td></td><td><b class="mark-hl">₹ 20,500</b></td></tr>
+            </tbody>
+          </table>
+          <div class="foot">
+            <div class="sig">R. Prasad<small>Authorised signatory</small></div>
+            <div class="stamp">PAID</div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="trust"><span>Files stay on your device</span><span>No account needed</span><span>No watermark</span></div>
   </header>
 
-  <section class="section" id="features">
-    <h2>Everything you need to edit a PDF</h2>
-    <p class="sub">One page, no install.</p>
-    <div class="feats">
-      <div class="feat"><h3>Edit existing text</h3><p>Click any line and type. Find and replace across the whole document.</p></div>
-      <div class="feat"><h3>Add text anywhere</h3><p>Click an empty spot to type. Change size and colour.</p></div>
-      <div class="feat"><h3>Sign</h3><p>Draw, type or upload your signature. White backgrounds are removed automatically.</p></div>
-      <div class="feat"><h3>Fill forms</h3><p>Fillable fields are detected automatically and saved into the page.</p></div>
-      <div class="feat"><h3>Annotate</h3><p>Highlight, underline, strike out, or draw freehand.</p></div>
-      <div class="feat"><h3>Shapes &amp; whiteout</h3><p>Rectangles, ellipses, lines and arrows. White out anything you need hidden.</p></div>
-      <div class="feat"><h3>Stamps &amp; images</h3><p>Approved, Paid, Received and more, dated today. Or upload your own stamp, logo or photo.</p></div>
-      <div class="feat"><h3>Organise pages</h3><p>Rotate, remove and reorder pages, or append another PDF.</p></div>
-      <div class="feat"><h3>Edit scanned documents</h3><p>Scans and photos have no real text. One click recognises it so you can edit lines like a normal PDF.</p></div>
-      <div class="feat" id="jpg-to-pdf"><h3>JPG to PDF</h3><p>Turn photos or scans into one PDF: one image per page, in the order you choose. <button class="linkbtn" type="button" data-pics>Convert images</button></p></div>
-    </div>
-  </section>
-
-  <section class="section" id="how-edit">
-    <h2>How it works</h2>
-    <p class="sub">Three short guides.</p>
-    <div class="howto">
-      <div class="card" id="how-edit-card">
-        <h3>How to edit a PDF</h3>
-        <ol>
-          <li>Click <b>Upload PDF file</b> or drop your file on this page.</li>
-          <li>With <b>Text</b> selected, click any existing line to change it, or click empty space to add new text.</li>
-          <li>Use <b>Annotate</b>, <b>Shapes</b>, <b>Images</b> or <b>Whiteout</b> from the toolbar. Drag to move, drag a corner to resize.</li>
-          <li>Click <b>Apply changes</b> to download the edited PDF.</li>
-        </ol>
-        <button class="btn primary" type="button" data-upload>Edit a PDF</button>
-      </div>
-      <div class="card" id="how-sign">
-        <h3>How to sign a PDF</h3>
-        <ol>
-          <li>Upload your PDF.</li>
-          <li>Click <b>Sign</b>, then draw, type or upload a photo of your signature.</li>
-          <li>It appears on the page you're viewing. Drag it into place, resize it, then click <b>Apply changes</b>.</li>
-        </ol>
-        <button class="btn primary" type="button" data-upload>Sign a PDF</button>
-      </div>
-      <div class="card">
-        <h3>How to fill a PDF form</h3>
-        <ol>
-          <li>Upload a fillable PDF.</li>
-          <li>Open <b>Forms</b>: every field is listed. Type your answers.</li>
-          <li>Click <b>Apply changes</b>. The answers are saved into the page.</li>
-        </ol>
-        <button class="btn primary" type="button" data-upload>Fill a form</button>
+  <section class="section" id="all-tools">
+    <div class="wrap">
+      <h2>Pick what you need to do</h2>
+      <p class="sub">Every tool opens the same editor, so you can sign, stamp and fix text on one document and save once.</p>
+      <div class="tools">
+      <button class="tool" type="button" data-intent="edit"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span><b>Edit PDF text</b><span>Click a line and retype it. The original font and size are kept.</span></button>
+      <button class="tool" type="button" data-intent="sign"><span class="ti"><svg viewBox="0 0 24 24"><path d="M3 17c3-4 5-9 7-9s-1 9 2 9 3-5 5-5 1 4 4 4"/><path d="M3 21h18"/></svg></span><b>Sign PDF</b><span>Draw, type or upload your signature. The paper background is removed.</span></button>
+      <button class="tool" type="button" data-intent="stamp"><span class="ti"><svg viewBox="0 0 24 24"><path d="M9 3h6v5l-1.5 3h-3L9 8z"/><path d="M4 14h16v4H4z"/><path d="M6 21h12"/></svg></span><b>Add a stamp</b><span>Approved, Paid, Received, or your own company seal.</span></button>
+      <button class="tool" type="button" data-intent="forms"><span class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg></span><b>Fill PDF forms</b><span>Fillable fields are found for you. Type your answers and save.</span></button>
+      <button class="tool" type="button" data-intent="ocr"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 10h8M8 14h5"/></svg></span><b>Edit a scanned PDF</b><span>Turn a scan or a phone photo into text you can change.</span></button>
+      <button class="tool" type="button" data-intent="pics"><span class="ti"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg></span><b>JPG to PDF</b><span>Put photos and scans into one PDF, in the order you choose.</span></button>
+      <button class="tool" type="button" data-intent="merge"><span class="ti"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="9" height="12" rx="1.5"/><rect x="12" y="8" width="9" height="12" rx="1.5"/></svg></span><b>Merge PDFs</b><span>Add another PDF to the end of yours.</span></button>
+      <button class="tool" type="button" data-intent="pages"><span class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="7" height="9" rx="1"/><rect x="13" y="3" width="7" height="9" rx="1"/><path d="M4 17h16M4 21h10"/></svg></span><b>Organise pages</b><span>Rotate, reorder and remove pages before you save.</span></button>
+      <button class="tool" type="button" data-intent="annotate"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 16l3-9h4l3 9"/><path d="M8.5 12h7"/></svg></span><b>Highlight &amp; whiteout</b><span>Highlight, underline, strike out, or cover parts with white.</span></button>
       </div>
     </div>
   </section>
 
-  <section class="section faq" id="faq">
-    <h2>Questions</h2>
-    <p class="sub">&nbsp;</p>
-    <details><summary>Is my file uploaded anywhere?</summary><p>No. The PDF is opened and saved entirely in your browser. Nothing is sent to a server, so there is nothing for us to store or delete.</p></details>
-    <details><summary>Is it free?</summary><p>Yes. There are no accounts, no limits per day, and no watermark.</p></details>
-    <details><summary>Can I change the existing text?</summary><p>Yes. Click a line and type. The edited line is written in Helvetica, so it may look slightly different from the original font.</p></details>
-    <details><summary>Does it work on scanned documents?</summary><p>Yes. Open the scan and click <b>Make text editable</b>. The text is recognised in your browser (the first time it downloads about 10 MB), then you can click any line and change it. Recognition can misread some words, so check them. English only for now.</p></details>
-    <details><summary>Which browsers are supported?</summary><p>Current versions of Chrome, Edge, Firefox and Safari, on desktop and mobile.</p></details>
+  <section class="section" id="how">
+    <div class="wrap">
+      <h2>Done in three steps</h2>
+      <p class="sub">No account, no install, no waiting for uploads.</p>
+      <ol class="steps">
+        <li><h3>Open your PDF</h3><p>Choose a file or drop it on the page. Photos and scans work too.</p></li>
+        <li><h3>Make your changes</h3><p>Click text to edit it. Add a signature, stamp, image or note, and drag anything into place.</p></li>
+        <li><h3>Apply changes</h3><p>Name the file and save it. Chrome and Edge let you pick the folder.</p></li>
+      </ol>
+    </div>
   </section>
 
-  <footer class="lfoot">PDF Workbench · Edit, fill and sign PDFs in your browser · Your files never leave your device</footer>
+  <section class="section" id="private">
+    <div class="wrap">
+      <div class="private">
+        <div>
+          <h2>Your file never leaves your device</h2>
+          <p>Most online PDF tools upload your document to their servers. This one doesn't. The PDF is opened, edited and saved by your own browser, which matters for contracts, invoices and medical papers.</p>
+        </div>
+        <ul>
+          <li><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><div><b>Nothing to leak</b>We never receive your files, so there is nothing stored that could be lost or sold.</div></li>
+          <li><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 12-5M19 12a7 7 0 0 1-12 5"/><path d="M17 3v4h-4M7 21v-4h4"/></svg><div><b>Works offline</b>After the first visit, the editor keeps working without internet.</div></li>
+          <li><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><div><b>No account</b>No email, no password, no tracking cookies.</div></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap"><div class="faq">
+      <h2>Questions</h2>
+      <details><summary>Is my file uploaded anywhere?</summary><p>No. The PDF is opened and saved entirely in your browser. Nothing is sent to a server, so there is nothing for us to store or delete.</p></details>
+      <details><summary>Is it free?</summary><p>Yes. There are no accounts, no daily limits and no watermark.</p></details>
+      <details><summary>Will edited text look like the rest of the document?</summary><p>The editor picks the closest matching font, size and weight. If it guesses wrong, use the B and Aa buttons on the text box to change weight and font.</p></details>
+      <details><summary>Can I edit scanned documents and photos?</summary><p>Yes. Open the scan and click Make text editable. Recognition runs in your browser (about 10 MB downloads the first time). It can misread some characters, so check the words. English only for now.</p></details>
+      <details><summary>Can I undo a change?</summary><p>Yes. Undo and Redo cover every change, including moves, resizes and text edits. Use Ctrl+Z and Ctrl+Y, or the buttons in the toolbar.</p></details>
+      <details><summary>Does Whiteout permanently remove text?</summary><p>No. Whiteout and text edits cover the original visually, but the old text can still be inside the file. Don't rely on them to remove confidential information.</p></details>
+      <details><summary>Which browsers are supported?</summary><p>Current versions of Chrome, Edge, Firefox and Safari, on desktop and mobile.</p></details>
+    </div></div>
+  </section>
+
+  <footer class="lfoot">
+    <div class="wrap">
+      <div class="cols">
+        <div><button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button><p style="margin:12px 0 0;max-width:28em">A private PDF editor that runs in your browser.</p></div>
+        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
+        <div><h4>Help</h4><a href="#how">How it works</a><a href="#faq">Questions</a><a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">Report a problem</a></div>
+        <div><h4>Legal</h4><a href="about.html">About</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
+      </div>
+      <p class="legal">© 2026 PDF Workbench. Your files are processed on your device only.</p>
+    </div>
+  </footer>
 </div>
 
 <!-- ================= EDITOR ================= -->
 <div id="app" hidden>
 <div class="bar">
-  <button class="brand" type="button" data-home title="Back to start"><span class="logo">PW</span>PDF Workbench <span id="docname">· sample document</span></button>
+  <button class="brand" type="button" data-home title="Back to start"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench <span id="docname">· sample document</span></button>
   <div class="sp"></div>
   <button class="btn" id="btnOpen">Open another</button>
   <button class="btn" id="btnPanel">Find, forms &amp; file</button>
@@ -543,21 +693,24 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<!-- Libraries are served from this site; the CDN copy is only a fallback if a local file fails to load. -->
+<script src="vendor/pdf.min.js"></script>
+<script>window.pdfjsLib || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"><\/script>')</script>
+<script src="vendor/pdf-lib.min.js"></script>
+<script>window.PDFLib || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"><\/script>')</script>
 <script>
 (function () {
   "use strict";
   var pdfjsLib = window.pdfjsLib, PDFLib = window.PDFLib;
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    pdfjsLib.GlobalWorkerOptions.workerSrc = document.querySelector('script[src^="https://cdnjs"][src*="pdf.min.js"]')
+      ? "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+      : new URL("vendor/pdf.worker.min.js", location.href).href;
   } catch (e) {}
 
   var $ = function (i) { return document.getElementById(i); };
   var srcBytes = null, pdfDoc = null, pages = [], scale = 1, tool = "text";
-  var history = [], signature = null, stamp = null, formFields = [], downloads = null;
+  var signature = null, stamp = null, formFields = [], downloads = null;
   var sel = null, uid = 1, busy = false, inkTouched = false;
 
   var TOOLS = [
@@ -612,18 +765,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   function loadBytes(bytes, name, keep) {
     busy = true; say("Opening…");
     srcBytes = bytes;
-    return pdfjsLib.getDocument({ data: bytes.slice(0) }).promise.then(function (doc) {
+    return pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported:false }).promise.then(function (doc) {
       pdfDoc = doc;
       var old = pages; pages = [];
       for (var i = 0; i < doc.numPages; i++) {
         var p = keep && old[i] ? old[i] : null;
         pages.push({ src:i, rot:p?p.rot:0, deleted:p?p.deleted:false, objs:p?p.objs:[], hidden:p?p.hidden:{}, ocr:p?p.ocr:null });
       }
-      if (!keep) { history = []; undoState(); ocrDismissed = false; }
+      if (!keep) ocrDismissed = false;
       if (name) $("docname").textContent = "· " + name;
       return readFields();
     }).then(draw).then(function () {
-      busy = false; say(pages.length + (pages.length === 1 ? " page" : " pages") + " loaded");
+      busy = false;
+      resetHistory(); say(pages.length + (pages.length === 1 ? " page" : " pages") + " loaded");
       checkScanned();
     })["catch"](function (e) { busy = false; say("Could not open that file: " + (e.message || e), true); });
   }
@@ -1034,7 +1188,6 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var a = pages[s0.page] && pages[s0.page].objs, i = a ? a.indexOf(s0.o) : -1;
     if (i < 0) return false;
     a.splice(i, 1);
-    history = history.filter(function (h) { return h.o !== s0.o; }); undoState();
     return true;
   }
   function deselect() { if (!sel) return; var p = sel.page, s0 = sel; sel = null; pruneEmpty(s0); if (pages[p]) renderObjs(p); }
@@ -1043,20 +1196,87 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (i >= 0) a.splice(i, 1);
     unhide(idx, o);
     sel = null;
-    history = history.filter(function (h) { return h.o !== o; });
-    undoState();
     draw();
   }
   function add(idx, o) {
     o.id = uid++;
     pages[idx].objs.push(o);
-    history.push({ page:idx, o:o });
-    undoState();
     sel = { page:idx, o:o };
     renderObjs(idx);
     return o;
   }
-  function undoState() { $("btnUndo").disabled = !history.length; }
+  // ---------------- undo / redo ----------------
+  // Snapshot history: after every user action the document state (page order, rotation, removed pages,
+  // hidden original text, and every added object) is compared with the last snapshot and recorded if it
+  // changed. This covers moves, resizes, typing, colour and size changes without wiring each control.
+  var undoStack = [], redoStack = [], restoring = false;
+  function plainCopy(v) {
+    if (Array.isArray(v)) return v.map(plainCopy);
+    if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+      var o = {}; for (var k in v) if (k !== "el") o[k] = plainCopy(v[k]); return o;
+    }
+    return v;   // strings, numbers, images and other objects are shared, not copied
+  }
+  function snapKey(st) {
+    return JSON.stringify(st, function (k, v) {
+      if (k === "ref") return undefined;
+      if (k === "dataUrl" && typeof v === "string") return v.length + ":" + v.slice(-24);
+      if (v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) !== Object.prototype) return undefined;
+      return v;
+    });
+  }
+  function snapshot() {
+    var st = pages.map(function (p) {
+      return { ref:p, rot:p.rot, deleted:p.deleted, hidden:plainCopy(p.hidden), objs:plainCopy(p.objs) };
+    });
+    return { st:st, key:snapKey(st) };
+  }
+  function resetHistory() { undoStack = pdfDoc ? [snapshot()] : []; redoStack = []; undoState(); }
+  var pointerDown = false;
+  document.addEventListener("pointerdown", function () { pointerDown = true; }, true);
+  window.addEventListener("pointerup", function () { pointerDown = false; }, true);
+  window.addEventListener("pointercancel", function () { pointerDown = false; }, true);
+  function commit() {
+    if (restoring || !pdfDoc || !undoStack.length) return;
+    if (pointerDown) { commitSoon(120); return; }          // mid-drag: record the end position, not a step
+    var s0 = snapshot();
+    if (s0.key === undoStack[undoStack.length - 1].key) return;
+    undoStack.push(s0); if (undoStack.length > 200) undoStack.shift();
+    redoStack = []; undoState();
+  }
+  function restore(snap) {
+    restoring = true;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    sel = null;
+    pages = snap.st.map(function (e) {
+      var p = e.ref; p.rot = e.rot; p.deleted = e.deleted; p.hidden = plainCopy(e.hidden); p.objs = plainCopy(e.objs); return p;
+    });
+    draw();
+    restoring = false; undoState();
+  }
+  function undo() {
+    commit();                                   // keep the edit in progress (e.g. text still being typed)
+    if (undoStack.length < 2) return;
+    redoStack.push(undoStack.pop()); restore(undoStack[undoStack.length - 1]);
+    say("Undone.");
+  }
+  function redo() {
+    if (!redoStack.length) return;
+    var s1 = redoStack.pop(); undoStack.push(s1); restore(s1);
+    say("Redone.");
+  }
+  var commitTimer = 0;
+  function commitSoon(ms) { clearTimeout(commitTimer); commitTimer = setTimeout(commit, ms || 0); }
+  ["pointerup", "click", "change"].forEach(function (ev) {
+    document.addEventListener(ev, function () { if (!$("app").hidden) commitSoon(30); }, true);
+  });
+  document.addEventListener("input", function () { if (!$("app").hidden) commitSoon(600); }, true);
+  document.addEventListener("keyup", function (e) { if (!$("app").hidden && (e.key === "Delete" || e.key === "Backspace")) commitSoon(30); }, true);
+  function undoState() {
+    var u = $("btnUndo"), r = $("btnRedo");
+    if (u) u.disabled = undoStack.length < 2;
+    if (r) r.disabled = !redoStack.length;
+  }
 
   // ---------------- pointer work ----------------
   function local(e, meta) {
@@ -1507,7 +1727,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   }
 
   function save() {
-    if (busy) return;
+    if (busy) { say("Still working on the last step. Try again in a moment."); return; }
     busy = true;
     chooseSaveTarget($("outName").value || "edited.pdf").then(function (t) {
       if (!t) { busy = false; say("Save cancelled."); return; }
@@ -1993,7 +2213,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     annotate:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
     shapes:'<rect x="3" y="11" width="9" height="9" rx="1"/><circle cx="16" cy="8" r="5"/>',
     pages:'<rect x="6" y="3" width="13" height="16" rx="1.5"/><path d="M4 7v13a1 1 0 0 0 1 1h11"/>',
-    undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'
+    undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+    redo:'<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'
   };
 
   function groupButton(label, icon, hasMenu) {
@@ -2074,6 +2295,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       { label:"Show / hide page list", action:function () { $("shell").classList.toggle("no-rail"); } }
     ]);
     addGroup("Undo", "undo", [{ label:"Undo", action:function () {} }], { id:"btnUndo" });
+    addGroup("Redo", "redo", [{ label:"Redo", action:function () {} }], { id:"btnRedo" });
+    $("btnUndo").title = "Undo (Ctrl+Z)"; $("btnRedo").title = "Redo (Ctrl+Y)"; $("btnSave").title = "Save the edited PDF (Ctrl+S)";
     document.addEventListener("click", closeMenus);
     $("btnPanel").addEventListener("click", function () {
       if ($("shell").classList.contains("panel-open")) closePanel(); else openPanel();
@@ -2095,13 +2318,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   $("btnMerge").addEventListener("click", function () { $("fileMerge").click(); });
   $("btnSave").addEventListener("click", save);
   $("btnReplace").addEventListener("click", replaceAll);
-  $("btnUndo").addEventListener("click", function () {
-    var h = history.pop(); if (!h) return;
-    var a = pages[h.page].objs, i = a.indexOf(h.o);
-    if (i >= 0) a.splice(i, 1);
-    unhide(h.page, h.o);
-    sel = null; undoState(); draw();
-  });
+  $("btnUndo").addEventListener("click", undo);
+  $("btnRedo").addEventListener("click", redo);
 
   // ---------------- OCR: make scanned pages editable ----------------
   // Runs in the browser (Tesseract). The engine and English data (~10 MB) download once, on first use;
@@ -2625,6 +2843,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       .then(function () {
         $("outName").value = f.name.replace(/\.pdf$/i, "") + "-edited.pdf";
         afterLoad(true);
+        applyIntent();
       });
   }
   function alertBad(msg) {
@@ -2645,9 +2864,37 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     return PDFLib.PDFDocument.create().then(function (d) { d.addPage([595.28, 841.89]); return d.save(); });
   }
 
-  $("btnUpload").addEventListener("click", function () { $("fileOpen").click(); });
+  // Tool tiles on the landing page open the same editor, then point at the right control.
+  var pendingIntent = null;
+  function openMenu(label) {
+    groupBtns.some(function (g) {
+      if (g.btn.textContent.replace(/\s+/g, " ").trim().indexOf(label) !== 0 || !g.menu) return false;
+      closeMenus(); g.menu.classList.add("open"); return true;
+    });
+  }
+  function applyIntent() {
+    var it = pendingIntent; pendingIntent = null;
+    if (!it) return;
+    if (it === "sign") { openMenu("Sign"); say("Choose how to add your signature."); }
+    else if (it === "stamp") { openMenu("Stamp"); say("Pick a stamp, or upload your own seal."); }
+    else if (it === "forms") { openPanel("grpForms"); }
+    else if (it === "ocr") { scannedPages().then(function (list) { if (list.length) runOcr(list); else say("This PDF already has editable text. Click any line to change it."); }); }
+    else if (it === "merge") { openMenu("Pages"); say("Choose Append another PDF to add a file to the end."); }
+    else if (it === "pages") { $("shell").classList.remove("no-rail"); say("Use the page list on the left to rotate, reorder or remove pages."); }
+    else if (it === "annotate") { openMenu("Annotate"); }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-intent]"), function (b) {
+    b.addEventListener("click", function () {
+      var it = b.getAttribute("data-intent");
+      if (it === "pics") { openPicDialog("new"); return; }
+      pendingIntent = it === "edit" ? null : it;
+      $("fileOpen").click();
+    });
+  });
+
+  $("btnUpload").addEventListener("click", function () { pendingIntent = null; $("fileOpen").click(); });
   Array.prototype.forEach.call(document.querySelectorAll("[data-upload]"), function (b) {
-    b.addEventListener("click", function () { $("fileOpen").click(); });
+    b.addEventListener("click", function () { pendingIntent = null; $("fileOpen").click(); });
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-home]"), function (b) {
     b.addEventListener("click", showLanding);
@@ -2732,8 +2979,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       if (!$("picScrim").hidden) { closePicDialog(); return; }
     }
     if ($("app").hidden) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key || "").toLowerCase() === "s") { e.preventDefault(); save(); return; }
     if (e.target.matches("input, textarea, select") || e.target.isContentEditable) return;
-    if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); $("btnUndo").click(); }
+    var k = (e.key || "").toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && k === "s") { e.preventDefault(); save(); return; }
+    if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); return; }
+    if (mod && k === "z") { e.preventDefault(); undo(); return; }
     if ((e.key === "Delete" || e.key === "Backspace") && sel) { e.preventDefault(); drop(sel.page, sel.o); }
     if (e.key === "Escape") deselect();
   });
@@ -2744,6 +2995,20 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   if (!pdfjsLib || !PDFLib) {
     say("The PDF engine did not load. Check your connection and reload.", true);
     alertBad("The PDF engine did not load. Check your connection and reload.");
+  }
+
+  // Offline support and fast repeat visits (only on the real site, not inside an embedded preview).
+  try {
+    if ("serviceWorker" in navigator && location.protocol === "https:" && window.self === window.top) {
+      window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js")["catch"](function () {}); });
+    }
+  } catch (e) {}
+
+  // Open PDFs sent from the desktop ("Open with PDF Workbench") when installed as an app.
+  if ("launchQueue" in window) {
+    window.launchQueue.setConsumer(function (params) {
+      if (params.files && params.files.length) params.files[0].getFile().then(openFile);
+    });
   }
 
   var LOCAL_NOTE = "Nothing is uploaded — the file never leaves your browser.";

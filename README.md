@@ -1,6 +1,6 @@
 # PDF Workbench
 
-A browser-based PDF editor in a single `index.html`: a landing page with upload and drag-and-drop, then a full editor.
+A private, browser-based PDF editor: a landing page with a tools grid, then a full editor. Installable as an app and usable offline.
 
 Live: https://pdf-workbench.onrender.com
 
@@ -13,18 +13,31 @@ Live: https://pdf-workbench.onrender.com
 - Signatures: draw, type, or upload a photo/scan. Background removal adapts to the paper colour and lighting, with a strength slider and live preview; empty space is trimmed
 - Stamps: Approved, Paid, Received, Reviewed, Rejected, Confidential, Draft (dated today), or upload your own stamp image (background removed, with preview)
 - Images: upload PNG/JPEG (logo, photo); placed at its real proportions
-- Everything movable and resizable after placing (signatures, stamps and images keep their proportions; hold Shift to stretch). Text boxes move with the Move grip. Undo (Ctrl+Z), delete (Del)
+- Everything movable and resizable after placing (signatures, stamps and images keep their proportions; hold Shift to stretch). Text boxes move with the Move grip. Undo and redo for every change, including moves, resizes and typing (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z), delete (Del), save (Ctrl+S). The object toolbar can be dragged aside or flipped below the selection
 - Find and replace across the document
 - Fill form fields (text, checkbox, dropdown), flattened on download
 - Rotate, remove, restore and reorder pages; append another PDF
 - JPG/PNG to PDF: one image per page, reorder and turn images, A4 / Letter / same-as-image pages, margins; download directly or open in the editor. Phone photos are kept upright (EXIF orientation). In the editor, Pages → Add images as pages appends photos to the open PDF
 - Scanned documents: "Make text editable" recognises the text in the browser (Tesseract OCR, English; the engine downloads once, about 10 MB). Each line can then be edited; edits use the paper's colour and the ink's colour so they blend into the scan
 - Clicking any part of a line edits the whole line (PDFs often split lines into fragments); edited text keeps the original font family, weight and size
-- Download the edited file
+- Apply changes asks for the file name; Chrome and Edge open the system Save As dialog so you can pick the folder
+- Installable (PWA) and works offline after the first visit; PDFs can be opened with it from the desktop when installed
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `index.html` | Landing page and editor (all app code) |
+| `vendor/` | pdf.js and pdf-lib, served from this site (CDN only as fallback) |
+| `fonts/` | Self-hosted Instrument Sans, Bricolage Grotesque, Dancing Script |
+| `icons/`, `manifest.webmanifest` | App icons, social preview image, install manifest |
+| `sw.js` | Service worker: offline support, network-first for pages |
+| `privacy.html`, `terms.html`, `about.html` | Legal and about pages |
+| `robots.txt`, `sitemap.xml` | Search engines |
 
 ## Run locally
 
-Open `index.html` in a browser. It needs an internet connection to load the libraries from cdnjs.
+Serve the folder (for example `python3 -m http.server`) and open http://localhost:8000. Opening `index.html` directly also works, without offline support.
 
 ## Deploy
 
@@ -39,9 +52,14 @@ It's a static site with no build step.
 - [pdf-lib](https://pdf-lib.js.org/) 1.17.1: writing the edited PDF
 - [Tesseract.js](https://tesseract.projectnaptha.com/) 5.1.1: text recognition for scanned pages (loaded only when used)
 
+## Security
+
+- A Content-Security-Policy is set in each page: scripts only from this site (plus the jsDelivr OCR engine and the cdnjs fallback), no plugins, no form posting.
+- No cookies, accounts, analytics or uploads.
+
 ## Limitations
 
-- Edited text is written in Helvetica, so it won't match the original font exactly.
+- Edited text uses the closest standard PDF font (Helvetica, Times or Courier family), so it can differ slightly from an embedded custom font.
 - Editing or whiting out text covers it visually; the original text is still in the file underneath. Don't use Whiteout to redact confidential information.
 - Objects placed before rotating a page don't rotate with it. Rotate pages first, then edit.
 - Scanned pages need OCR first (English only); recognition can misread words, so check the edited lines.
