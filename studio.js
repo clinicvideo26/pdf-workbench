@@ -877,7 +877,7 @@
   }
   function redownload(row) {
     var C = cloud(), keep = inv;
-    inv = Object.assign({}, row.data, { number:row.number, verifyUrl:C.SITE + "/v/" + row.verifyId, cancelled:row.status === "cancelled" });
+    inv = Object.assign({}, row.data, { number:row.number, verifyUrl:C.verifyUrl(row.verifyId), cancelled:row.status === "cancelled" });
     var name = (DOC_TYPES[row.type] ? DOC_TYPES[row.type].title.toLowerCase().replace(/ /g, "-") : "document") + "-" + row.number.replace(/[^\w-]+/g, "-") + (row.status === "cancelled" ? "-cancelled" : "") + ".pdf";
     loadLibs().then(buildInvoice).then(function (bytes) {
       inv = keep;

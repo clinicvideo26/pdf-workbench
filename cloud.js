@@ -16,6 +16,7 @@
     viewer:"Can only look — for example your accountant or CA"
   };
   var RANK = { owner:4, admin:3, staff:2, viewer:1 };
+  function verifyUrl(vid) { return SITE + "/verify.html?id=" + vid; }
 
   var FB = null, app = null, auth = null, db = null, ready = null;
   var S = { user:null, memberships:[], invites:[], cid:null, company:null, role:null, loaded:false };
@@ -320,7 +321,7 @@
           cid:S.cid, inv:id, company:sum.company, gstin:sum.gstin || "", number:number, type:opts.inv.type, date:opts.inv.date,
           buyer:sum.buyer, total:sum.total, bank:sum.bank || "", status:"issued", replacedBy:"", issuedAt:FB.serverTimestamp()
         });
-        out = { id:id, seq:seq, number:number, verifyId:vid, verifyUrl:SITE + "/v/" + vid };
+        out = { id:id, seq:seq, number:number, verifyId:vid, verifyUrl:verifyUrl(vid) };
       });
     }).then(function () { return out; });
   }
@@ -688,7 +689,7 @@
           acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Download", onclick:function () { hooks.redownload(row); } }));
           if (row.type !== "invoice" && !cancelled && RANK[S.role] >= 2) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Make invoice", title:"Start a tax invoice with the same customer and items", onclick:function () { hooks.convert(row); } }));
           if (!cancelled) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Copy link", title:"Verification page link", onclick:function () {
-            var url = SITE + "/v/" + row.verifyId;
+            var url = verifyUrl(row.verifyId);
             (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast("Verification link copied."); }, function () { window.prompt("Verification link:", url); });
           } }));
           if (canCancel && !cancelled) acts.appendChild(el("button", { "class":"st-btn small danger", type:"button", text:"Cancel", onclick:function () {
@@ -717,6 +718,6 @@
     signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount,
     loadProfile:loadProfile, saveProfile:saveProfile, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
-    renderTeam:renderTeam, renderDocs:renderDocs, toast:toast, friendly:friendly, SITE:SITE
+    renderTeam:renderTeam, renderDocs:renderDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
   };
 })();
