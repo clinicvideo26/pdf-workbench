@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://firestore.googleapis.com https://*.googleapis.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<base href="/">
+<title>Verify a document · PDF Workbench</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+:root{--bg:#eef0ec;--panel:#fff;--ink:#1b1f2a;--soft:#5b6170;--line:#d6dad3;--ok:#0f7b5f;--okw:#e2f1ea;--bad:#b3261e;--badw:#fbe9e7}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--panel:#1c2027;--ink:#e8ebef;--soft:#9aa1ad;--line:#2e343d;--ok:#4fc39d;--okw:#1b2e28;--bad:#f0837b;--badw:#3a1f1d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:28px 16px}
+main{width:100%;max-width:520px;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.band{padding:22px 24px;display:flex;gap:14px;align-items:center}
+.band.ok{background:var(--okw);color:var(--ok)}.band.bad{background:var(--badw);color:var(--bad)}.band.wait{color:var(--soft)}
+.band svg{width:38px;height:38px;flex:none}
+.band h1{margin:0;font-size:20px;line-height:1.25}
+.band p{margin:2px 0 0;font-size:14px;color:inherit;opacity:.85}
+dl{margin:0;padding:8px 24px 18px}
+.r{display:flex;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--line)}
+.r:first-child{border-top:0}
+dt{color:var(--soft);font-size:14px;white-space:nowrap}dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.total dd{font-size:20px}
+.note{padding:14px 24px 20px;font-size:13.5px;color:var(--soft);border-top:1px solid var(--line);line-height:1.55}
+footer{margin-top:18px;font-size:13px;color:var(--soft)}
+footer a{color:inherit}
+</style>
+</head>
+<body>
+<main id="card"><div class="band wait"><div><h1>Checking this document…</h1></div></div></main>
+<footer>Verification by <a href="/">PDF Workbench</a></footer>
+<script src="firebase-config.js"></script>
+<script src="vendor/firebase.js"></script>
+<script>
+(function () {
+  "use strict";
+  var card = document.getElementById("card");
+  var OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>';
+  var BAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 8l8 8M16 8l-8 8"/></svg>';
+  var TYPE = { invoice:"Tax invoice", quotation:"Quotation", proforma:"Proforma invoice" };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
+  function inr(n) { return "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 }); }
+  function date(iso) { var d = new Date(iso + "T00:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-IN", { day:"numeric", month:"long", year:"numeric" }); }
+  function fail(title, msg) { card.innerHTML = '<div class="band bad">' + BAD + '<div><h1>' + esc(title) + '</h1><p>' + esc(msg) + '</p></div></div>'; }
+  var m = /^\/v\/([A-Za-z0-9]{10,40})\/?$/.exec(location.pathname) || /[?&]id=([A-Za-z0-9]{10,40})/.exec(location.search);
+  if (!m) { fail("No document code", "This link is incomplete. Scan the QR code on the document again."); return; }
+  if (!window.PW_FIREBASE || !window.FB) { fail("Verification unavailable", "Please try again later."); return; }
+  var FB = window.FB, db = FB.getFirestore(FB.initializeApp(window.PW_FIREBASE));
+  FB.getDoc(FB.doc(db, "verify", m[1])).then(function (d) {
+    if (!d.exists()) { fail("Not a genuine document", "No document with this code was issued through PDF Workbench. Do not pay against it, and contact the company directly using details you already trust."); return; }
+    var v = d.data(), cancelled = v.status === "cancelled";
+    var rows = [["Issued by", v.company + (v.gstin ? "<br><span style='font-weight:400;font-size:13px'>GSTIN " + esc(v.gstin) + "</span>" : ""), true],
+      ["Document", (TYPE[v.type] || "Document") + " " + v.number], ["Date", date(v.date)], ["Issued to", v.buyer || "—"]];
+    if (v.bank) rows.push(["Pay only to", v.bank]);
+    var html = '<div class="band ' + (cancelled ? "bad" : "ok") + '">' + (cancelled ? BAD : OK) + '<div><h1>' +
+      (cancelled ? "This document was cancelled" : "Genuine document") + '</h1><p>' +
+      (cancelled ? (v.replacedBy ? "It was replaced by " + esc(v.replacedBy) + ". Do not pay against this one." : "Do not pay against it. Ask the company for the current document.")
+                 : "These details match the company's record. Check them against the paper or PDF you have.") + '</p></div></div><dl>';
+    rows.forEach(function (r) { html += '<div class="r"><dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? "<b>" + esc(v.company) + "</b>" + (v.gstin ? "<br><span style='font-weight:400;font-size:13px'>GSTIN " + esc(v.gstin) + "</span>" : "") : esc(r[1])) + '</dd></div>'; });
+    html += '<div class="r total"><dt>Total</dt><dd>' + inr(v.total) + '</dd></div></dl>';
+    html += '<div class="note">If the amount, bank account or any detail on your copy is different from this page, the copy has been altered. Contact ' + esc(v.company) + ' using a phone number you already know before paying.</div>';
+    card.innerHTML = html;
+    document.title = (cancelled ? "Cancelled: " : "Verified: ") + v.number + " · " + v.company;
+  })["catch"](function (e) {
+    fail("Could not check right now", /offline|unavailable|network/i.test(String(e && (e.code || e.message))) ? "No internet connection. Try again in a moment." : "Please try again in a moment.");
+  });
+})();
+</script>
+</body>
+</html>

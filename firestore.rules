@@ -1,0 +1,181 @@
+rules_version = '2';
+
+// PDF Workbench — billing data rules.
+// Every company's data lives under /companies/{cid}. The database itself refuses anyone who is not a
+// member of that company, and refuses actions above a member's role. Changes to invoices, settings and
+// the team must be written together with an activity-log entry, and log entries can never be edited or
+// deleted — so the record of who changed what cannot be skipped or rewritten from the app.
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ---------- who is asking ----------
+    function signedIn() { return request.auth != null; }
+    function verified() {
+      return signedIn() && request.auth.token.email is string && request.auth.token.email_verified == true;
+    }
+    function myEmail() { return request.auth.token.email.lower(); }
+
+    // ---------- membership and roles ----------
+    function cpath(cid) { return /databases/$(db)/documents/companies/$(cid); }
+    function mpath(cid) { return /databases/$(db)/documents/companies/$(cid)/members/$(request.auth.uid); }
+    function isMember(cid) { return signedIn() && exists(mpath(cid)); }
+    function rank(r) {
+      return r == 'owner' ? 4 : r == 'admin' ? 3 : r == 'staff' ? 2 : r == 'viewer' ? 1 : 0;
+    }
+    function atLeast(cid, r) { return isMember(cid) && rank(get(mpath(cid)).data.role) >= rank(r); }
+    function domainOk(cid, e) {
+      let d = get(cpath(cid)).data.get('domain', '');
+      return d == '' || e.split('@')[1] == d;
+    }
+
+    // ---------- the change must carry a fresh activity-log entry written by the same person ----------
+    function logged(cid) {
+      let a = request.resource.data.get('lastAudit', '');
+      let apath = /databases/$(db)/documents/companies/$(cid)/audit/$(a);
+      return a is string && a.size() > 0
+        && (resource == null || a != resource.data.get('lastAudit', ''))
+        && existsAfter(apath) && getAfter(apath).data.uid == request.auth.uid;
+    }
+    function unchanged(keys) { return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys); }
+
+    // ---------- companies ----------
+    match /companies/{cid} {
+      // a signed-in person creates a company and, in the same write, becomes its owner
+      allow create: if verified()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['name', 'gstin', 'domain', 'ownerUid', 'createdAt', 'region'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
+        && request.resource.data.createdAt == request.time
+        && existsAfter(/databases/$(db)/documents/companies/$(cid)/members/$(request.auth.uid));
+      allow get: if isMember(cid);
+      allow update: if atLeast(cid, 'owner')
+        && unchanged(['ownerUid', 'createdAt', 'region'])
+        && request.resource.data.keys().hasOnly(['name', 'gstin', 'domain', 'ownerUid', 'createdAt', 'region', 'lastAudit'])
+        && logged(cid);
+      allow delete: if false;
+
+      // ---- team ----
+      match /members/{uid} {
+        allow read: if isMember(cid);
+        allow create: if verified() && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'email', 'name', 'role', 'cid', 'addedAt'])
+          && request.resource.data.uid == uid && request.resource.data.cid == cid
+          && request.resource.data.email == myEmail()
+          && request.resource.data.addedAt == request.time
+          && (
+            // founding owner: the company is being created in this same write
+            (request.resource.data.role == 'owner' && !exists(cpath(cid))
+              && getAfter(cpath(cid)).data.ownerUid == uid)
+            ||
+            // accepting an invitation: same role as invited, email domain allowed by the company
+            (exists(/databases/$(db)/documents/invites/$(cid + '_' + myEmail()))
+              && get(/databases/$(db)/documents/invites/$(cid + '_' + myEmail())).data.role == request.resource.data.role
+              && request.resource.data.role in ['admin', 'staff', 'viewer']
+              && domainOk(cid, myEmail()))
+          );
+        // only the owner changes roles, never their own, and never to owner
+        allow update: if atLeast(cid, 'owner') && uid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'lastAudit'])
+          && request.resource.data.role in ['admin', 'staff', 'viewer']
+          && logged(cid);
+        // the owner removes people; anyone but the owner may leave
+        allow delete: if (atLeast(cid, 'owner') && uid != request.auth.uid)
+          || (uid == request.auth.uid && resource.data.role != 'owner');
+      }
+
+      // ---- activity log: append-only, stamped by the server clock ----
+      match /audit/{id} {
+        allow create: if isMember(cid)
+          && request.resource.data.keys().hasOnly(['at', 'uid', 'email', 'action', 'detail', 'ua'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.email == myEmail()
+          && request.resource.data.at == request.time
+          && request.resource.data.action is string && request.resource.data.action.size() <= 60
+          && (!('detail' in request.resource.data) || request.resource.data.detail is map)
+          && (!('ua' in request.resource.data) || (request.resource.data.ua is string && request.resource.data.ua.size() <= 300));
+        allow read: if atLeast(cid, 'admin');
+        allow update, delete: if false;
+      }
+
+      // ---- company profile, bank details, logo, signature, stamp ----
+      match /settings/{key} {
+        allow read: if isMember(cid);
+        allow write: if atLeast(cid, 'admin') && logged(cid);
+      }
+
+      // ---- running numbers: one series per document type and financial year, only ever +1 ----
+      match /counters/{key} {
+        allow read: if isMember(cid);
+        allow create: if atLeast(cid, 'staff') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1;
+        allow update: if atLeast(cid, 'staff') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == resource.data.n + 1;
+        allow delete: if false;
+      }
+
+      // ---- invoices, quotations, proformas ----
+      match /invoices/{id} {
+        allow read: if isMember(cid);
+        // the id is "<series>_<seq>" and the series counter must move to exactly that seq in the same write
+        allow create: if atLeast(cid, 'staff') && logged(cid)
+          && request.resource.data.cid == cid
+          && request.resource.data.series is string && request.resource.data.seq is int
+          && id == request.resource.data.series + '_' + string(request.resource.data.seq)
+          && getAfter(/databases/$(db)/documents/companies/$(cid)/counters/$(request.resource.data.series)).data.n == request.resource.data.seq
+          && request.resource.data.status == 'issued'
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+        // admins may cancel or update; staff may only record payments and attachments. Number never changes.
+        allow update: if logged(cid)
+          && unchanged(['cid', 'series', 'seq', 'number', 'type', 'createdBy', 'createdAt', 'verifyId'])
+          && (atLeast(cid, 'admin')
+              || (atLeast(cid, 'staff') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payments', 'files', 'lastAudit', 'updatedAt', 'updatedBy'])));
+        allow delete: if false;
+      }
+
+      // ---- saved customers and products ----
+      match /customers/{id} {
+        allow read: if isMember(cid);
+        allow create, update: if atLeast(cid, 'staff');
+        allow delete: if atLeast(cid, 'admin');
+      }
+      match /products/{id} {
+        allow read: if isMember(cid);
+        allow create, update: if atLeast(cid, 'staff');
+        allow delete: if atLeast(cid, 'admin');
+      }
+    }
+
+    // ---------- invitations: /invites/{cid_email} ----------
+    match /invites/{id} {
+      allow read: if (verified() && resource.data.email == myEmail()) || atLeast(resource.data.cid, 'admin');
+      allow create, update: if atLeast(request.resource.data.cid, 'owner')
+        && id == request.resource.data.cid + '_' + request.resource.data.email
+        && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.role in ['admin', 'staff', 'viewer']
+        && domainOk(request.resource.data.cid, request.resource.data.email)
+        && logged(request.resource.data.cid);
+      allow delete: if atLeast(resource.data.cid, 'owner') || (verified() && resource.data.email == myEmail());
+    }
+
+    // ---------- "which companies am I in" index: /memberships/{uid_cid} ----------
+    match /memberships/{id} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.cid
+        && existsAfter(/databases/$(db)/documents/companies/$(request.resource.data.cid)/members/$(request.auth.uid));
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || atLeast(resource.data.cid, 'owner'));
+      allow update: if false;
+    }
+
+    // ---------- public verification records: /verify/{random id}, readable only by exact id ----------
+    match /verify/{vid} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if atLeast(request.resource.data.cid, 'staff')
+        && existsAfter(/databases/$(db)/documents/companies/$(request.resource.data.cid)/invoices/$(request.resource.data.inv))
+        && getAfter(/databases/$(db)/documents/companies/$(request.resource.data.cid)/invoices/$(request.resource.data.inv)).data.verifyId == vid;
+      allow update: if atLeast(resource.data.cid, 'admin')
+        && request.resource.data.cid == resource.data.cid && request.resource.data.inv == resource.data.inv;
+      allow delete: if false;
+    }
+  }
+}

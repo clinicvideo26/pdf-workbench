@@ -130,6 +130,7 @@
   var inv = store.get("pw.invoice", null) || newInvoice("invoice");
   var tab = "invoice", lhMode = "blank", libs = null, fonts = null, lastBytes = null, lastName = "", genToken = 0;
   var applySrc = null;   // PDF chosen for "Add letterhead to a PDF"
+  var products = [], busy = false;
 
   function nextNumber(type, date) {
     var t = DOC_TYPES[type], key = type + ":" + fy(date);
@@ -142,7 +143,7 @@
       items:[{ desc:"", hsn:"", qty:1, unit:"Nos", rate:0, gst:18 }], discount:0,
       notes:"", terms:DOC_TYPES[type].terms, format:"modern", showBank:true, showUpi:false, showSign:true, showStamp:true, ref:"" };
   }
-  function saveProfile() { store.set("pw.profile", profile); }
+  function saveProfile() { if (cloud()) { saveCloudProfile(); return; } store.set("pw.profile", profile); }
   function saveInv() { store.set("pw.invoice", inv); }
   function saveLetter() { store.set("pw.letter", letter); }
 
@@ -490,6 +491,23 @@
           T(page, m[0], R - 150, my + 8, 8.5, F, GREY); T(page, m[1], R, my + 8, 9, B, INK, { align:"right" }); my += 13;
         });
         y = Math.max(y + 40, my + 6);
+        // verification QR (online accounts): scanning it opens the genuine record of this document
+        if (inv.verifyUrl && window.qrcode) {
+          var vq = window.qrcode(0, "M"); vq.addData(inv.verifyUrl); vq.make();
+          var vn = vq.getModuleCount(), vs = 54, vc = vs / vn, vx = R - 150 - vs - 18, vy = box.top - 4;
+          for (var r3 = 0; r3 < vn; r3++) for (var c3 = 0; c3 < vn; c3++) if (vq.isDark(r3, c3)) rect(page, vx + c3 * vc, vy + r3 * vc, vc + 0.05, vc + 0.05, INK);
+          T(page, "Scan to verify", vx + vs / 2, vy + vs + 9, 6.8, B, GREY, { align:"center" });
+          y = Math.max(y, vy + vs + 16);
+        } else if (cloud() && !inv.verifyUrl) {
+          var px = R - 150 - 54 - 18, pyy = box.top - 4;
+          rect(page, px, pyy, 54, 54, null, { border:LINE, bw:0.8 });
+          T(page, "QR added", px + 27, pyy + 24, 6.5, F, GREY, { align:"center" });
+          T(page, "on download", px + 27, pyy + 33, 6.5, F, GREY, { align:"center" });
+          y = Math.max(y, pyy + 70);
+        }
+        if (inv.cancelled) {
+          page.drawText("CANCELLED", { x:A4[0] * 0.18, y:A4[1] * 0.35, size:84, font:B, color:PDFLib.rgb(0.75, 0.1, 0.1), opacity:0.18, rotate:PDFLib.degrees(35) });
+        }
 
         // parties
         var colW = (W - 16) / 2, cl = inv.client, py = y;
@@ -707,6 +725,15 @@
   // ---------------- saving ----------------
   function download(direct) {
     if (!lastBytes) { status("Nothing to save yet.", true); return; }
+    if (busy) { status("Still working…"); return; }
+    if (tab === "invoice" && cloud()) {
+      busy = true;
+      issueOnline().then(function () { busy = false; saveFile(direct); }, function (e) { busy = false; status(window.PWCloud.friendly(e), true); });
+      return;
+    }
+    saveFile(direct);
+  }
+  function saveFile(direct) {
     var bytes = lastBytes, name = lastName || "document.pdf";
     var done = function () {
       if (tab === "invoice") commitInvoice();
@@ -727,11 +754,33 @@
   }
   function openInEditor() {
     if (!lastBytes) { status("Nothing to open yet.", true); return; }
-    if (tab === "invoice") commitInvoice();
-    window.PW.openBytes(lastBytes.slice(0), lastName || "document.pdf");
+    if (busy) { status("Still working…"); return; }
+    var go = function () {
+      var b = lastBytes.slice(0), n = lastName || "document.pdf";
+      if (tab === "invoice") commitInvoice();
+      window.PW.openBytes(b, n);
+    };
+    if (tab === "invoice" && cloud()) {
+      busy = true;
+      issueOnline().then(function () { busy = false; go(); }, function (e) { busy = false; status(window.PWCloud.friendly(e), true); });
+      return;
+    }
+    go();
   }
   // remember the client and move the document number on, once it has been saved
   function commitInvoice() {
+    var C = cloud();
+    if (C) {
+      if (inv.client.name) {
+        C.saveCustomer(Object.assign({}, inv.client))["catch"](function () {});
+        clients = [Object.assign({}, inv.client)].concat(clients.filter(function (x) { return (x.name || "").toLowerCase() !== inv.client.name.toLowerCase(); }));
+      }
+      C.saveProducts(inv.items).then(function () { return C.listProducts(); }).then(function (p) { products = p; fillClientList(); })["catch"](function () {});
+      inv = Object.assign(newInvoice(inv.type), { format:inv.format, showBank:inv.showBank, showUpi:inv.showUpi, showSign:inv.showSign, showStamp:inv.showStamp });
+      saveInv();
+      if (tab === "invoice") setTimeout(function () { open("invoice"); }, 0);
+      return;
+    }
     var key = inv.type + ":" + fy(inv.date), m = /(\d+)\s*$/.exec(inv.number || "");
     if (m) counters[key] = Math.max(counters[key] || 0, parseInt(m[1], 10));
     store.set("pw.counters", counters);
@@ -744,6 +793,117 @@
     inv.autoNumber = true; inv.number = nextNumber(inv.type, inv.date); saveInv();
     var n = $("invNumber"); if (n) n.value = inv.number;
     fillClientList();
+  }
+
+  // ---------------- online accounts (cloud.js, optional) ----------------
+  var cloudStart = null, cloudCid = null, cloudSave = null;
+  function cloud() { return window.PWCloud && window.PWCloud.active() ? window.PWCloud : null; }
+  function startCloud(slot) {
+    if (cloudStart) return cloudStart;
+    cloudStart = loadScript("cloud.js").then(function () {
+      var C = window.PWCloud;
+      if (!C) return;
+      return C.prepare().then(function (ok) {
+      if (!ok) return;
+      C.mountAccount(slot, { prefill:function () { return { name:profile.name, gstin:profile.gstin }; }, open:function (w) { open(w); } });
+      C.on(onCloud);
+      return C.init();
+      });
+    })["catch"](function (e) { console.warn("Online accounts not available:", e); });
+    return cloudStart;
+  }
+  function onCloud(S) {
+    var cid = S.user && S.cid ? S.cid : null;
+    if (cid === cloudCid) return;
+    cloudCid = cid;
+    if (!cid) {      // signed out: back to what this browser has saved
+      profile = Object.assign({}, DEFAULT_PROFILE, store.get("pw.profile", {}));
+      clients = store.get("pw.clients", []); products = [];
+      inv.verifyUrl = null; inv.autoNumber = true; inv.number = nextNumber(inv.type, inv.date);
+      if (built) open(tab === "docs" || tab === "team" ? "invoice" : tab);
+      return;
+    }
+    var C = window.PWCloud;
+    C.loadProfile().then(function (p) {
+      if (cloudCid !== cid) return;
+      if (p) profile = Object.assign({}, DEFAULT_PROFILE, p);
+      else if (C.can("admin") && (profile.name || profile.logo || profile.bankAc)) {
+        // first sign-in for this company: carry this browser's company details online
+        C.saveProfile(profile).then(function (ok) { if (ok) C.toast("Your company details are now saved online for the team."); })["catch"](function (e) { C.toast(C.friendly(e), true); });
+      } else profile = Object.assign({}, DEFAULT_PROFILE, { name:S.company.name, gstin:S.company.gstin || "" });
+      return Promise.all([C.listCustomers(), C.listProducts()]).then(function (r) {
+        if (cloudCid !== cid) return;
+        clients = r[0]; products = r[1];
+      });
+    })["catch"](function (e) { C.toast(C.friendly(e), true); }).then(function () {
+      if (cloudCid === cid && built) open(tab);
+    });
+  }
+  function saveCloudProfile() {
+    var C = cloud(); if (!C || !C.can("admin")) return;
+    clearTimeout(cloudSave);
+    cloudSave = setTimeout(function () {
+      C.saveProfile(profile)["catch"](function (e) { C.toast(C.friendly(e), true); });
+    }, 1200);
+  }
+  function series() { return inv.type + "_" + fy(inv.date); }
+  function cloudNumber(seq) { return DOC_TYPES[inv.type].prefix + "/" + fy(inv.date) + "/" + String(seq).padStart(3, "0"); }
+  function peekCloudNumber(input) {
+    var C = cloud(); if (!C) return;
+    var key = series();
+    C.peekNumber(key).then(function (n) {
+      if (!cloud() || series() !== key || inv.verifyUrl) return;
+      var want = cloudNumber(n);
+      if (inv.number !== want) { inv.number = want; inv.autoNumber = true; if (input) input.value = want; saveInv(); refresh(); }
+    })["catch"](function () {});
+  }
+  // fix the number online (in order, never reused), save the document, then rebuild it with its verification QR
+  function issueOnline() {
+    var C = cloud();
+    if (!C.can("staff")) return Promise.reject(new Error("Viewers can't issue documents. Ask the owner to make you Staff or Admin."));
+    var c = calc(), r2 = function (n) { return Math.round(n * 100) / 100; };
+    var ac = String(profile.bankAc || "");
+    status("Saving to " + C.state().company.name + "…");
+    return C.issue({
+      series:series(), makeNumber:cloudNumber, inv:inv,
+      summary:{ total:r2(c.total), taxable:r2(c.sub - c.disc), tax:r2(c.taxTotal), buyer:inv.client.name || "", buyerGstin:inv.client.gstin || "",
+        company:profile.name || C.state().company.name, gstin:profile.gstin || "",
+        bank:ac ? [profile.bankName, "A/c ending " + ac.slice(-4), profile.bankIfsc ? "IFSC " + profile.bankIfsc : ""].filter(Boolean).join(", ") : "" }
+    }).then(function (r) {
+      inv.number = r.number; inv.verifyUrl = r.verifyUrl; inv.autoNumber = false;
+      lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf";
+      return loadLibs().then(buildInvoice);
+    }).then(function (bytes) { lastBytes = bytes; return renderPreview(bytes, $("stPages"), previewWidth()); });
+  }
+  function redownload(row) {
+    var C = cloud(), keep = inv;
+    inv = Object.assign({}, row.data, { number:row.number, verifyUrl:C.SITE + "/v/" + row.verifyId, cancelled:row.status === "cancelled" });
+    var name = (DOC_TYPES[row.type] ? DOC_TYPES[row.type].title.toLowerCase().replace(/ /g, "-") : "document") + "-" + row.number.replace(/[^\w-]+/g, "-") + (row.status === "cancelled" ? "-cancelled" : "") + ".pdf";
+    loadLibs().then(buildInvoice).then(function (bytes) {
+      inv = keep;
+      var url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
+      var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      C.log("doc.download", { number:row.number });
+      C.toast("Downloaded " + name);
+    }, function (e) { inv = keep; C.toast("Could not build that document: " + (e.message || e), true); });
+  }
+  function convertToInvoice(row) {
+    var d = row.data || {};
+    inv = Object.assign(newInvoice("invoice"), { client:Object.assign({}, d.client || {}), items:JSON.parse(JSON.stringify(d.items || [])),
+      place:d.place || "", placeTouched:d.placeTouched, discount:d.discount || 0, ref:row.number, notes:d.notes || "",
+      format:d.format || "modern", showBank:d.showBank !== false, showUpi:!!d.showUpi, showSign:d.showSign !== false, showStamp:d.showStamp !== false });
+    saveInv(); open("invoice");
+    window.PWCloud.toast("Tax invoice started from " + row.number + ". Check it, then download to issue it.");
+  }
+  function panel(which) {
+    var C = cloud(), box = el("div");
+    box.appendChild(el("div", { style:"margin-bottom:14px" }, [el("button", { "class":"st-btn small", type:"button", text:"← Back to invoice", onclick:function () { open("invoice"); } })]));
+    var body = el("div"); box.appendChild(body);
+    if (!C) { body.appendChild(el("p", { "class":"st-hint", text:"Sign in to see this." })); return box; }
+    if (which === "team") C.renderTeam(body);
+    else C.renderDocs(body, { redownload:redownload, convert:convertToInvoice });
+    return box;
   }
 
   // ---------------- UI ----------------
@@ -804,7 +964,12 @@
   function profileForm() {
     var f = el("div");
     f.appendChild(el("h2", { text:"Company profile" }));
-    f.appendChild(el("p", { "class":"lede", text:"Fill this in once. Your letterheads, letters, invoices and quotations pick it up automatically. It's saved only in this browser." }));
+    var C = cloud();
+    f.appendChild(el("p", { "class":"lede", text:C ? "Fill this in once. Saved online for " + C.state().company.name + " and shared with your team. Changes to bank or UPI details are recorded in the activity log." : "Fill this in once. Your letterheads, letters, invoices and quotations pick it up automatically. It's saved only in this browser." }));
+    if (C && !C.can("admin")) {
+      f.appendChild(el("p", { "class":"st-hint", text:"Only the owner or an admin can change company details. You can see them here." }));
+      setTimeout(function () { Array.prototype.forEach.call(f.querySelectorAll("input,select,textarea,button"), function (x) { x.disabled = true; }); }, 0);
+    }
     f.appendChild(el("h3", { text:"Company" }));
     f.appendChild(el("div", { "class":"st-grid" }, [
       field("Company name", bindText(profile, "name", { placeholder:"Kaveri Traders Pvt Ltd" }, onProfile), "full"),
@@ -964,8 +1129,8 @@
   }
 
   function fillClientList() {
-    var dl = $("stClients"); if (!dl) return; dl.textContent = "";
-    clients.forEach(function (c) { dl.appendChild(el("option", { value:c.name })); });
+    var dl = $("stClients"); if (dl) { dl.textContent = ""; clients.forEach(function (c) { dl.appendChild(el("option", { value:c.name })); }); }
+    var dp = $("stProducts"); if (dp) { dp.textContent = ""; products.forEach(function (p) { dp.appendChild(el("option", { value:p.desc })); }); }
   }
 
   function invoiceForm() {
@@ -984,12 +1149,14 @@
     });
     f.appendChild(seg);
     var number = bindText(inv, "number", { id:"invNumber" }, function () { inv.autoNumber = false; up(); });
+    if (cloud()) { number.readOnly = true; number.title = "Given out in order when you download, so numbers never repeat"; peekCloudNumber(number); }
     f.appendChild(el("div", { "class":"st-grid" }, [
       field("Number", number),
       field("Date", bindText(inv, "date", { type:"date" }, function () { if (inv.autoNumber) { inv.number = nextNumber(inv.type, inv.date); number.value = inv.number; } up(); })),
       field(DOC_TYPES[inv.type].dueLabel, bindText(inv, "due", { type:"date" }, up)),
       field("PO / reference (optional)", bindText(inv, "ref", {}, up))
     ]));
+    if (cloud()) f.appendChild(el("p", { "class":"st-hint", text:"Saved online for " + window.PWCloud.state().company.name + ". The number is fixed when you download, and the document gets a verification QR." }));
 
     f.appendChild(el("h3", { text:inv.type === "quotation" ? "Quotation for" : "Bill to" }));
     var cl = inv.client;
@@ -999,6 +1166,7 @@
       up();
     });
     f.appendChild(el("datalist", { id:"stClients" }));
+    f.appendChild(el("datalist", { id:"stProducts" }));
     f.appendChild(el("div", { "class":"st-grid" }, [
       field("Name", nameIn, "full"),
       field("Address", bindText(cl, "address", { multiline:true, rows:3 }, up), "full"),
@@ -1024,7 +1192,11 @@
       g.value = String(it.gst); g.addEventListener("change", function () { it.gst = num(g.value); upd(); });
       var row = el("div", { "class":"st-item" }, [
         inv.items.length > 1 ? el("button", { "class":"x", type:"button", title:"Remove item", text:"✕", onclick:function () { inv.items.splice(i, 1); saveInv(); open("invoice"); } }) : null,
-        field("Description", bindText(it, "desc", { placeholder:"Quartz grit, 25 kg bag" }, upd), "desc"),
+        field("Description", bindText(it, "desc", { placeholder:"Quartz grit, 25 kg bag", list:"stProducts", autocomplete:"off" }, function () {
+          var hit = products.filter(function (p) { return p.desc === it.desc; })[0];
+          if (hit && !it.rate) { it.hsn = hit.hsn || it.hsn; it.unit = hit.unit || it.unit; it.rate = hit.rate || it.rate; it.gst = hit.gst != null ? hit.gst : it.gst; saveInv(); open("invoice"); return; }
+          upd();
+        }), "desc"),
         field("HSN/SAC", bindText(it, "hsn", { inputmode:"numeric" }, upd)),
         field("Qty", bindText(it, "qty", { type:"number", min:0, step:"any" }, upd)),
         field("Unit", bindText(it, "unit", { placeholder:"Nos" }, upd)),
@@ -1094,6 +1266,7 @@
         html:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Home</span>', onclick:function () { window.PW.home(); } }),
       el("button", { "class":"brand", type:"button", html:mark + '<span class="name">PDF Workbench</span>', onclick:function () { window.PW.home(); } }),
       tabs, el("div", { "class":"sp" }),
+      el("div", { id:"stAccount", style:"display:flex;align-items:center" }),
       el("button", { "class":"st-btn small st-editpdf", type:"button", text:"Edit a PDF", onclick:function () { window.PW.home(); setTimeout(function () { var b = document.getElementById("btnUpload"); if (b) b.click(); }, 50); } })
     ]));
     root.appendChild(el("div", { "class":"st-shell" }, [
@@ -1109,13 +1282,22 @@
       ])
     ]));
     window.addEventListener("resize", debounce(function () { if (!$("studio").hidden && lastBytes) renderPreview(lastBytes, $("stPages"), previewWidth()); }, 200));
+    startCloud($("stAccount"));
   }
 
   var built = false;
   function open(which) {
     if (!built) { shell(); built = true; }
     if (which === "letter") { which = "letterhead"; lhMode = "letter"; }
+    if ((which === "docs" || which === "team") && !cloud()) which = "invoice";
     tab = which || tab || "invoice";
+    var isPanel = tab === "docs" || tab === "team";
+    document.querySelector(".st-shell").classList.toggle("pwc-wide", isPanel);
+    if (isPanel) {
+      Array.prototype.forEach.call(document.querySelectorAll(".st-tab"), function (b) { b.classList.remove("on"); });
+      var pf = $("stForm"); pf.textContent = ""; pf.appendChild(panel(tab)); pf.scrollTop = 0;
+      return;
+    }
     if (window.PW && window.PW.studioTab) window.PW.studioTab(tab === "letterhead" && lhMode === "letter" ? "letter" : tab);
     Array.prototype.forEach.call(document.querySelectorAll(".st-tab"), function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
     var form = $("stForm"), scroll = form.scrollTop; form.textContent = "";
