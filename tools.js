@@ -1072,9 +1072,24 @@
     return plain();
     function plain() {
       var url = URL.createObjectURL(blob), a = el("a", { href:url, download:name });
-      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
       return Promise.resolve(name);
     }
+  }
+  // Plain download straight to the Downloads folder: works in every browser, no dialog to miss.
+  function directDownload(blob, name) {
+    var url = URL.createObjectURL(blob), a = el("a", { href:url, download:name });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    status("Downloaded " + name + " to your Downloads folder.");
+  }
+  function saveButtons(label, blob, name, types) {
+    var out = [el("button", { "class":"st-btn primary", type:"button", text:label, onclick:function () { directDownload(blob(), name); } })];
+    if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
+      out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the folder and file name", onclick:function () {
+        saveBlob(blob(), name, types).then(function (n) { status(n ? "Saved " + n : "Save cancelled."); }, function (e) { status("Could not save: " + (e.message || e), true); });
+      } }));
+    }
+    return out;
   }
   function status(msg, bad) { var s = $("tvStatus"); if (s) { s.textContent = msg || ""; s.classList.toggle("bad", !!bad); } }
   function setProgress(msg, frac) {
@@ -1214,32 +1229,22 @@
       if (r.stats && !r.stats.raster && r.stats.images === 0 && !keepOriginal) res.appendChild(el("p", { "class":"st-hint", text:"This PDF has no photos or scans, so only the file structure could be tidied up." }));
       if (r.stats && r.stats.raster) res.appendChild(el("p", { "class":"st-hint", text:"Pages are now images: text can't be selected or edited in this version." }));
       if (!keepOriginal) {
-        res.appendChild(el("div", { "class":"tv-actions" }, [
-          el("button", { "class":"st-btn primary", type:"button", text:"Download compressed PDF", onclick:function () {
-            saveBlob(new Blob([r.bytes], { type:"application/pdf" }), baseName() + "-compressed.pdf", pdfTypes).then(function (n) { if (n) status("Saved " + n); });
-          } }),
+        res.appendChild(el("div", { "class":"tv-actions" }, saveButtons("Download compressed PDF", function () { return new Blob([r.bytes], { type:"application/pdf" }); }, baseName() + "-compressed.pdf", pdfTypes).concat([
           el("button", { "class":"st-btn", type:"button", text:"Open in editor", onclick:function () { window.PW.openBytes(r.bytes.slice(0), baseName() + "-compressed.pdf"); } })
-        ]));
+        ])));
         renderPreview(r.bytes, pv, Math.min(520, pv.clientWidth - 20 || 480), 2)["catch"](function () {});
       }
     } else if (cur === "word-to-pdf") {
       res.appendChild(el("div", { "class":"tv-stat" }, [el("b", { text:"Ready" }), el("span", { text:r.pages + " page" + (r.pages === 1 ? "" : "s") + " · " + mb(r.bytes.length) })]));
-      res.appendChild(el("div", { "class":"tv-actions" }, [
-        el("button", { "class":"st-btn primary", type:"button", text:"Download PDF", onclick:function () {
-          saveBlob(new Blob([r.bytes], { type:"application/pdf" }), baseName() + ".pdf", pdfTypes).then(function (n) { if (n) status("Saved " + n); });
-        } }),
+      res.appendChild(el("div", { "class":"tv-actions" }, saveButtons("Download PDF", function () { return new Blob([r.bytes], { type:"application/pdf" }); }, baseName() + ".pdf", pdfTypes).concat([
         el("button", { "class":"st-btn", type:"button", text:"Open in editor", onclick:function () { window.PW.openBytes(r.bytes.slice(0), baseName() + ".pdf"); } })
-      ]));
+      ])));
       renderPreview(r.bytes, pv, Math.min(520, pv.clientWidth - 20 || 480), 3)["catch"](function () {});
     } else {
       res.appendChild(el("div", { "class":"tv-stat" }, [el("b", { text:"Ready" }), el("span", { text:r.pages + " page" + (r.pages === 1 ? "" : "s") + " · " + mb(r.blob.size) })]));
       if (r.scanned) res.appendChild(el("p", { "class":"st-hint", text:r.scanned + " scanned page" + (r.scanned > 1 ? "s were" : " was") + " added as a picture. To get editable text from a scan, open it in the editor, use Make text editable, save, then convert." }));
-      res.appendChild(el("div", { "class":"tv-actions" }, [
-        el("button", { "class":"st-btn primary", type:"button", text:"Download Word file", onclick:function () {
-          saveBlob(r.blob, baseName() + ".docx", [{ description:"Word document", accept:{ "application/vnd.openxmlformats-officedocument.wordprocessingml.document":[".docx"] } }])
-            .then(function (n) { if (n) status("Saved " + n); });
-        } })
-      ]));
+      res.appendChild(el("div", { "class":"tv-actions" }, saveButtons("Download Word file", function () { return r.blob; }, baseName() + ".docx",
+        [{ description:"Word document", accept:{ "application/vnd.openxmlformats-officedocument.wordprocessingml.document":[".docx"] } }])));
     }
   }
 

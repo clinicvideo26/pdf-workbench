@@ -2142,7 +2142,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var a = document.createElement("a");
     a.href = url; a.download = name; a.rel = "noopener";
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
 
   // ---------------- choosing where to save ----------------

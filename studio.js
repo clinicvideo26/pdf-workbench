@@ -705,14 +705,14 @@
   function status(msg, bad) { var s = $("stStatus"); if (!s) return; s.textContent = msg || ""; s.classList.toggle("bad", !!bad); }
 
   // ---------------- saving ----------------
-  function download() {
+  function download(direct) {
     if (!lastBytes) { status("Nothing to save yet.", true); return; }
     var bytes = lastBytes, name = lastName || "document.pdf";
     var done = function () {
       if (tab === "invoice") commitInvoice();
-      status("Saved " + name);
+      status(direct === true ? "Downloaded " + name + " to your Downloads folder." : "Saved " + name);
     };
-    if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
+    if (direct !== true && typeof window.showSaveFilePicker === "function" && window.self === window.top) {
       window.showSaveFilePicker({ suggestedName:name, types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }] })
         .then(function (h) { return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); }).then(function () { name = h.name; done(); }); },
               function (e) { if (e && e.name === "AbortError") status("Save cancelled."); else plain(); });
@@ -722,7 +722,7 @@
     function plain() {
       var url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
       var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 4000); done();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000); done();
     }
   }
   function openInEditor() {
@@ -1101,7 +1101,8 @@
         el("div", { "class":"st-actions" }, [
           el("div", { style:"flex-basis:100%" }, [el("div", { "class":"st-status", id:"stStatus" })]),
           el("button", { "class":"st-btn", type:"button", text:"Open in editor", title:"Add text, move things or annotate before saving", onclick:openInEditor }),
-          el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:download })
+          el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the folder and file name", hidden:!(typeof window.showSaveFilePicker === "function" && window.self === window.top), onclick:download }),
+          el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:function () { download(true); } })
         ])
       ])
     ]));
