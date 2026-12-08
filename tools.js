@@ -50,12 +50,18 @@
     if (levelKey === "image") return rasterizePdf(bytes, L, progress);
     var P = PDFLib, N = function (n) { return P.PDFName.of(n); };
     return P.PDFDocument.load(bytes, { ignoreEncryption:true, updateMetadata:false }).then(function (doc) {
-      var ctx = doc.context, jobs = [], stats = { images:0, changed:0 };
+      var ctx = doc.context, jobs = [], stats = { images:0, changed:0 }, masks = {};
+      // transparency masks (SMask) must stay greyscale and exact: never re-encode them
+      ctx.enumerateIndirectObjects().forEach(function (pair) {
+        var o = pair[1]; if (!o || !o.dict) return;
+        var sm = o.dict.get(N("SMask")); if (sm && sm.toString) masks[sm.toString()] = true;
+      });
       ctx.enumerateIndirectObjects().forEach(function (pair) {
         var ref = pair[0], obj = pair[1];
         if (!(obj instanceof P.PDFRawStream)) return;
         var d = obj.dict;
         if (nameOf(d.get(N("Subtype"))) !== "/Image") return;
+        if (masks[ref.toString()]) return;
         stats.images++;
         jobs.push({ ref:ref, obj:obj });
       });
@@ -234,7 +240,8 @@
           }
         });
         materializeMarkers(holder);
-        return document.fonts.ready.then(function () { return new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 30); }); }); });
+        // timers, not animation frames: conversion keeps going if the tab is in the background
+        return document.fonts.ready.then(function () { return new Promise(function (r) { setTimeout(r, 80); }); });
       }).then(function () {
         return drawDomToPdf(holder, progress);
       }).then(function (out) {
