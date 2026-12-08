@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<base href="/">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>PDF Workbench: free PDF editor that never uploads your file</title>
 <meta name="description" content="Free online PDF editor that works in your browser. Edit existing text, sign, add stamps, fill forms, merge and reorder pages, convert JPG to PDF and edit scanned PDFs. Your files never leave your device.">
@@ -848,7 +849,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = document.querySelector('script[src^="https://cdnjs"][src*="pdf.min.js"]')
       ? "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
-      : new URL("vendor/pdf.worker.min.js", location.href).href;
+      : new URL("vendor/pdf.worker.min.js", document.baseURI).href;
   } catch (e) {}
 
   var $ = function (i) { return document.getElementById(i); };
@@ -3295,14 +3296,57 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     b.addEventListener("click", function (e) { e.preventDefault(); openPicDialog("new"); });
   });
 
-  // ---------------- landing <-> editor ----------------
+  // ---------------- landing <-> editor, and page addresses ----------------
+  // Each tool has its own clean address (/pdf-to-word, /invoice, …). The server sends index.html for
+  // these paths and the page opens the right view. Old #addresses still work and are tidied up.
+  var PAGES = {
+    "/edit":            { view:"editor",  title:"Edit PDF online free, no upload",          desc:"Edit text in any PDF, sign, stamp, highlight and fill forms in your browser. Your file never leaves your device." },
+    "/compress":        { view:"tool",    tool:"compress",    title:"Compress PDF free, without uploading", desc:"Make PDFs smaller for email and upload limits. Compression runs in your browser; your file is never uploaded." },
+    "/pdf-to-word":     { view:"tool",    tool:"pdf-to-word", title:"PDF to Word converter, free and private", desc:"Convert PDF to an editable Word document (.docx) in your browser. No upload, no sign-up." },
+    "/word-to-pdf":     { view:"tool",    tool:"word-to-pdf", title:"Word to PDF converter, free and private", desc:"Convert Word (.docx) to PDF with real, selectable text, right in your browser. No upload, no sign-up." },
+    "/create":          { view:"studio",  tab:null,          title:"Create invoices and letterheads",        desc:"Create GST invoices, quotations, letterheads and letters with your logo, signature and stamp. Free, in your browser." },
+    "/invoice":         { view:"studio",  tab:"invoice",     title:"Free GST invoice and quotation maker",   desc:"Make GST invoices, quotations and proforma invoices with CGST, SGST or IGST, UPI QR, signature and stamp. Free, no sign-up." },
+    "/letterhead":      { view:"studio",  tab:"letterhead",  title:"Free letterhead maker",                  desc:"Make a company letterhead from ready designs or upload your own. Add it to letters and PDFs. Free, in your browser." },
+    "/letter":          { view:"studio",  tab:"letter",      title:"Write a letter on your letterhead",      desc:"Type a letter and get a signed, stamped PDF on your company letterhead. Free, in your browser." },
+    "/company-profile": { view:"studio",  tab:"profile",     title:"Company profile",                        desc:"Your company details, logo, signature and stamp for invoices and letterheads, saved only in your browser." }
+  };
+  var HOME_TITLE = document.title, HOME_DESC = (document.querySelector('meta[name="description"]') || {}).content || "";
+  var LEGACY = { "#edit":"/edit", "#create":"/create", "#compress":"/compress", "#pdf-to-word":"/pdf-to-word", "#word-to-pdf":"/word-to-pdf" };
+  function curPath() {
+    var p = (location.pathname || "/").replace(/\/+$/, "").toLowerCase() || "/";
+    if (p === "/index.html") p = "/";
+    return p;
+  }
+  function pathFor(view, key) {
+    if (view === "tool") return "/" + key;
+    if (view === "studio") return { invoice:"/invoice", letterhead:"/letterhead", letter:"/letter", profile:"/company-profile" }[key] || "/create";
+    if (view === "editor") return "/edit";
+    return "/";
+  }
+  function setMeta(path) {
+    var pg = PAGES[path];
+    document.title = pg ? pg.title + " · PDF Workbench" : HOME_TITLE;
+    var d = document.querySelector('meta[name="description"]'); if (d) d.setAttribute("content", pg ? pg.desc : HOME_DESC);
+    var c = document.querySelector('link[rel="canonical"]'); if (c) c.setAttribute("href", "https://pdf-workbench.onrender.com" + (path === "/" ? "/" : path));
+  }
+  function go(path, push) {            // push: true = new history entry, false = none, "replace" = replace current
+    if (curPath() !== path || location.hash) {
+      try {
+        if (push === "replace") window.history.replaceState(null, "", path + location.search);
+        else if (push !== false) window.history.pushState(null, "", path + location.search);
+      } catch (e) {}
+    }
+    setMeta(path);
+  }
+  function history_push(url) { try { window.history.pushState(null, "", url); } catch (e) {} }
+
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
     $("landing").hidden = true; $("app").hidden = true; $("toolview").hidden = true; $("studio").hidden = false;
     document.body.classList.add("in-editor");
-    if (push !== false && location.hash !== "#create") history_push("#create");
+    go(pathFor("studio", tab), push);
     if (!studioLoading) studioLoading = new Promise(function (ok, bad) {
       var sc = document.createElement("script"); sc.src = "studio.js"; sc.onload = ok;
       sc.onerror = function () { bad(new Error("The Create tools did not load. Check your connection and try again.")); };
@@ -3313,13 +3357,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       $("studio").innerHTML = '<p style="padding:40px;font-size:16px">' + esc(e.message) + '</p>';
     });
   }
-  var TOOL_HASH = { compress:"#compress", "pdf-to-word":"#pdf-to-word", "word-to-pdf":"#word-to-pdf" };
   var toolsLoading = null;
   function showTool(name, push) {
     closeMenus();
     $("landing").hidden = true; $("app").hidden = true; $("studio").hidden = true; $("toolview").hidden = false;
     document.body.classList.add("in-editor");
-    if (push !== false && location.hash !== TOOL_HASH[name]) history_push(TOOL_HASH[name]);
+    go(pathFor("tool", name), push);
     if (!toolsLoading) toolsLoading = new Promise(function (ok, bad) {
       var sc = document.createElement("script"); sc.src = "tools.js"; sc.onload = ok;
       sc.onerror = function () { bad(new Error("The converter did not load. Check your connection and try again.")); };
@@ -3329,9 +3372,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       toolsLoading = null; $("toolview").innerHTML = '<p style="padding:40px;font-size:16px">' + esc(e.message) + '</p>';
     });
   }
-  function hashTool() { for (var k in TOOL_HASH) if (TOOL_HASH[k] === location.hash) return k; return null; }
   window.PW = {
     goTool:function (name) { showTool(name); },
+    // the Create section switching tabs: keep the address in step without adding history entries
+    studioTab:function (tab) { if (!$("studio").hidden) go(pathFor("studio", tab), "replace"); },
     openBytes:function (bytes, name) {
       $("studio").hidden = true; $("toolview").hidden = true;
       return openFile(new File([bytes], name || "document.pdf", { type:"application/pdf" }));
@@ -3345,23 +3389,33 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     $("studio").hidden = true; $("toolview").hidden = true;
     $("landing").hidden = true; $("app").hidden = false;
     document.body.classList.add("in-editor");
-    if (location.hash !== "#edit") history_push("#edit");
+    go("/edit", true);
   }
-  function showLanding() {
+  function showLanding(push) {
     closeMenus();
     $("app").hidden = true; $("studio").hidden = true; $("toolview").hidden = true; $("landing").hidden = false;
     document.body.classList.remove("in-editor");
-    if (location.hash === "#edit" || location.hash === "#create" || hashTool()) history_push(location.pathname + location.search);
+    go("/", push === undefined ? true : push);
     window.scrollTo(0, 0);
   }
-  function history_push(url) { try { window.history.pushState(null, "", url); } catch (e) {} }
-  window.addEventListener("popstate", function () {
-    if (location.hash === "#create") { showStudio(null, false); return; }
-    if (hashTool()) { showTool(hashTool(), false); return; }
-    $("studio").hidden = true; $("toolview").hidden = true;
-    if (location.hash === "#edit" && pdfDoc) { $("landing").hidden = true; $("app").hidden = false; document.body.classList.add("in-editor"); }
-    else if (location.hash !== "#edit") { $("app").hidden = true; $("landing").hidden = false; document.body.classList.remove("in-editor"); }
-  });
+  // open whatever view the current address asks for
+  function route(push) {
+    var path = curPath(), pg = PAGES[path];
+    if (path === "/" && !$("landing").hidden) return;      // in-page links (#how, #faq) on the home page
+    if (!pg) { if (path !== "/") go("/", "replace"); showLanding(false); return; }
+    if (pg.view === "tool") showTool(pg.tool, push);
+    else if (pg.view === "studio") showStudio(pg.tab, push);
+    else if (pg.view === "editor") {
+      if (pdfDoc) { $("studio").hidden = true; $("toolview").hidden = true; $("landing").hidden = true; $("app").hidden = false; document.body.classList.add("in-editor"); setMeta("/edit"); }
+      else { showLanding("replace"); }     // nothing open to edit (e.g. after a reload)
+    }
+  }
+  function legacyHash() {
+    if (!LEGACY[location.hash]) return false;
+    try { window.history.replaceState(null, "", LEGACY[location.hash] + location.search); } catch (e) {}
+    return true;
+  }
+  window.addEventListener("popstate", function () { var old = legacyHash(); route(old ? "replace" : false); });
 
   function afterLoad(fields) {
     paintFields();
@@ -3531,9 +3585,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // ---------------- boot ----------------
   // Start on the landing page; the editor opens when a file is chosen.
-  if (location.hash === "#edit") history_push(location.pathname + location.search);
-  if (location.hash === "#create") showStudio(null, false);
-  else if (hashTool()) showTool(hashTool(), false);
+  legacyHash();
+  route("replace");
   if (!pdfjsLib || !PDFLib) {
     say("The PDF engine did not load. Check your connection and reload.", true);
     alertBad("The PDF engine did not load. Check your connection and reload.");

@@ -1114,6 +1114,7 @@
     if (!built) { shell(); built = true; }
     if (which === "letter") { which = "letterhead"; lhMode = "letter"; }
     tab = which || tab || "invoice";
+    if (window.PW && window.PW.studioTab) window.PW.studioTab(tab === "letterhead" && lhMode === "letter" ? "letter" : tab);
     Array.prototype.forEach.call(document.querySelectorAll(".st-tab"), function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
     var form = $("stForm"), scroll = form.scrollTop; form.textContent = "";
     form.appendChild(tab === "profile" ? profileForm() : tab === "letterhead" ? letterheadForm() : invoiceForm());

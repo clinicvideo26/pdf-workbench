@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://pdf-workbench.onrender.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/edit</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/compress</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/pdf-to-word</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/word-to-pdf</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/invoice</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/letterhead</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://pdf-workbench.onrender.com/letter</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
   <url><loc>https://pdf-workbench.onrender.com/about.html</loc><priority>0.5</priority></url>
   <url><loc>https://pdf-workbench.onrender.com/privacy.html</loc><priority>0.3</priority></url>
   <url><loc>https://pdf-workbench.onrender.com/terms.html</loc><priority>0.3</priority></url>
