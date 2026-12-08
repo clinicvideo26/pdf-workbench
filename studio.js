@@ -583,9 +583,9 @@
         if (cl.gstin) billLines.push({ t:"GSTIN: " + cl.gstin, s:8.5 });
         var shipLines = [];
         var pos = inv.place || cl.state;
-        if (pos) shipLines.push({ t:stateName(pos) + " (" + pos + ")", b:true });
+        if (pos) shipLines.push({ t:stateName(pos), b:true });
         shipLines.push({ t:c.intra ? "Intra-state supply: CGST + SGST" : "Inter-state supply: IGST", g:true, s:8.5 });
-        if (supplierState()) shipLines.push({ t:"Supplier state: " + stateName(supplierState()) + " (" + supplierState() + ")", g:true, s:8.5 });
+        if (supplierState()) shipLines.push({ t:"Supplier state: " + stateName(supplierState()), g:true, s:8.5 });
         var billTitle = inv.type === "quotation" ? "QUOTATION FOR" : "BILL TO";
         var ph = Math.max(party(L, billTitle, billLines, false), party(L + colW + 16, "PLACE OF SUPPLY", shipLines, false)) - py + 6;
         rect(page, L, py, colW, ph, soft); rect(page, L + colW + 16, py, colW, ph, soft);
@@ -1054,7 +1054,10 @@
   function stateSelect(obj, key, after, blankLabel) {
     var s = el("select");
     s.appendChild(el("option", { value:"", text:blankLabel || "Select state" }));
-    STATES.forEach(function (st) { s.appendChild(el("option", { value:st[0], text:st[1] + " (" + st[0] + ")" })); });
+    // states A to Z; "Other Territory" and "Outside India" stay at the end
+    STATES.filter(function (st) { return +st[0] < 90; }).sort(function (a, b) { return a[1].localeCompare(b[1]); })
+      .concat(STATES.filter(function (st) { return +st[0] >= 90; }))
+      .forEach(function (st) { s.appendChild(el("option", { value:st[0], text:st[1] })); });
     s.value = obj[key] || "";
     s.addEventListener("change", function () { obj[key] = s.value; if (after) after(); });
     return s;
@@ -1138,7 +1141,7 @@
       field("Company name", bindText(profile, "name", { placeholder:"Kaveri Traders Pvt Ltd" }, onProfile), "full"),
       field("Tagline (optional)", bindText(profile, "tagline", { placeholder:"Industrial minerals since 1998" }, onProfile), "full"),
       field("Address", bindText(profile, "address", { multiline:true, rows:3, placeholder:"Plot 12, Industrial Estate\nVijayawada 520007" }, onProfile), "full"),
-      field("State", stateSelect(profile, "state", onProfile)),
+      field("State", (function () { var ss = stateSelect(profile, "state", onProfile); ss.id = "stProfileState"; return ss; })()),
       field("Brand colour", bindText(profile, "color", { type:"color" }, onProfile)),
       field("Phone", bindText(profile, "phone", { type:"tel", placeholder:"+91 98xxx xxxxx" }, onProfile)),
       field("Email", bindText(profile, "email", { type:"email", placeholder:"accounts@company.in" }, onProfile)),
@@ -1147,7 +1150,7 @@
         profile.gstin = profile.gstin.toUpperCase();
         if (/^\d\d/.test(profile.gstin) && stateName(profile.gstin.slice(0, 2)) && profile.state !== profile.gstin.slice(0, 2)) {
           profile.state = profile.gstin.slice(0, 2);
-          var sel = document.querySelector("#stForm select"); if (sel) sel.value = profile.state;
+          var sel = document.getElementById("stProfileState"); if (sel) sel.value = profile.state;
         }
         onProfile();
       })),

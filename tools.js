@@ -9,8 +9,16 @@
   var TOOLS = {
     compress:   { title:"Compress PDF",  accept:"application/pdf,.pdf",  hint:"Make a PDF smaller for email and uploads." },
     "pdf-to-word": { title:"PDF to Word", accept:"application/pdf,.pdf", hint:"Turn a PDF into an editable Word document (.docx)." },
-    "word-to-pdf": { title:"Word to PDF", accept:".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document", hint:"Turn a Word document (.docx) into a PDF." }
+    "word-to-pdf": { title:"Word to PDF", accept:".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document", hint:"Turn a Word document (.docx) into a PDF." },
+    scan:       { title:"Scan to PDF", accept:"image/*", hint:"Photos of paper documents, straightened and cleaned, as one PDF." }
   };
+  var scanLoading = null;
+  function scanView(main) {
+    main.appendChild(el("p", { style:"padding:40px;text-align:center;color:var(--ink-soft)", text:"Loading the scanner…" }));
+    if (!scanLoading) scanLoading = window.PWScan ? Promise.resolve() : loadScript("scan.js");
+    scanLoading.then(function () { if (cur === "scan") window.PWScan.mount(main); })
+      ["catch"](function (e) { scanLoading = null; main.textContent = ""; main.appendChild(el("p", { style:"padding:40px", text:e.message || String(e) })); });
+  }
   var cur = "compress", state = {}, built = false;
 
   function $(id) { return document.getElementById(id); }
@@ -1180,6 +1188,7 @@
   function view() {
     var t = TOOLS[cur], main = $("tvMain"); main.textContent = "";
     Array.prototype.forEach.call(document.querySelectorAll("#toolview .st-tab"), function (b) { b.classList.toggle("on", b.dataset.tool === cur); });
+    if (cur === "scan") { scanView(main); return; }
     var s = state[cur] || (state[cur] = {});
     var card = el("section", { "class":"tv-card" });
     card.appendChild(el("h1", { text:t.title }));
@@ -1255,6 +1264,7 @@
   }
 
   function pick(f) {
+    if (cur === "scan") { if (window.PWScan) window.PWScan._add([f]); return; }
     var s = state[cur] || (state[cur] = {});
     var isPdf = /\.pdf$/i.test(f.name) || f.type === "application/pdf";
     var isDocx = /\.docx$/i.test(f.name);

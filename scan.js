@@ -1,0 +1,455 @@
+/* PDF Workbench — Scan to PDF.
+   Take or upload photos of paper documents; each page's edges are found automatically (drag the
+   corners to adjust), the page is straightened and cleaned up like a scanner would, and all pages are
+   saved together as one PDF. Everything runs in the browser; photos are never uploaded.
+   Loaded on demand by tools.js, which provides the page shell. */
+(function () {
+  "use strict";
+
+  var pages = [], sel = -1, root = null, busy = false;
+  var FILTERS = [["doc", "Clean document"], ["color", "Original colour"], ["gray", "Greyscale"], ["bw", "Black & white"]];
+  var MAX_SIDE = 2200;
+
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v;
+      else if (k.slice(0, 2) === "on" && typeof v === "function") e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, ""); else if (v !== false && v != null) e.setAttribute(k, v);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
+  function say(m, bad) { var s = document.getElementById("scStatus"); if (s) { s.textContent = m || ""; s.classList.toggle("bad", !!bad); } }
+
+  // ---------------- loading a photo (EXIF rotation applied by the browser) ----------------
+  function loadImage(file) {
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation:"from-image" })["catch"](function () { return createImageBitmap(file); }).then(toCanvas);
+    }
+    return new Promise(function (ok, bad) {
+      var u = URL.createObjectURL(file), im = new Image();
+      im.onload = function () { URL.revokeObjectURL(u); ok(toCanvas(im)); };
+      im.onerror = function () { URL.revokeObjectURL(u); bad(new Error("That photo could not be opened.")); };
+      im.src = u;
+    });
+  }
+  function toCanvas(src) {
+    var w = src.width, h = src.height, k = Math.min(1, MAX_SIDE * 1.4 / Math.max(w, h));
+    var cv = document.createElement("canvas"); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
+    if (src.close) try { src.close(); } catch (e) {}
+    return cv;
+  }
+
+  // ---------------- finding the page in the photo ----------------
+  // Paper is usually the large bright area. Threshold a small blurred copy (Otsu), keep the bright region
+  // that holds the centre (or the biggest one), and take its four extreme corners.
+  function detect(cv) {
+    var W = cv.width, H = cv.height, k = Math.min(1, 480 / Math.max(W, H));
+    var w = Math.max(8, Math.round(W * k)), h = Math.max(8, Math.round(H * k));
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.filter = "blur(2px)"; g.drawImage(cv, 0, 0, w, h);
+    var d = g.getImageData(0, 0, w, h).data, n = w * h, lum = new Uint8Array(n), hist = new Array(256).fill(0);
+    for (var i = 0; i < n; i++) { var v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000 | 0; lum[i] = v; hist[v]++; }
+    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sumB = 0, wB = 0, best = 0, thr = 128;
+    for (i = 0; i < 256; i++) {
+      wB += hist[i]; if (!wB) continue; var wF = n - wB; if (!wF) break;
+      sumB += i * hist[i]; var mB = sumB / wB, mF = (sum - sumB) / wF, between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; thr = i; }
+    }
+    var bin = new Uint8Array(n); for (i = 0; i < n; i++) bin[i] = lum[i] > thr ? 1 : 0;
+    // connected regions
+    var lab = new Int32Array(n), stack = new Int32Array(n), regions = [], id = 0;
+    for (var s = 0; s < n; s++) {
+      if (!bin[s] || lab[s]) continue;
+      id++; var sp = 0, area = 0; stack[sp++] = s; lab[s] = id;
+      while (sp) {
+        var p = stack[--sp]; area++;
+        var x = p % w, y = (p / w) | 0;
+        if (x > 0 && bin[p - 1] && !lab[p - 1]) { lab[p - 1] = id; stack[sp++] = p - 1; }
+        if (x < w - 1 && bin[p + 1] && !lab[p + 1]) { lab[p + 1] = id; stack[sp++] = p + 1; }
+        if (y > 0 && bin[p - w] && !lab[p - w]) { lab[p - w] = id; stack[sp++] = p - w; }
+        if (y < h - 1 && bin[p + w] && !lab[p + w]) { lab[p + w] = id; stack[sp++] = p + w; }
+      }
+      regions.push({ id:id, area:area });
+    }
+    var centre = lab[((h / 2) | 0) * w + ((w / 2) | 0)], pick = null;
+    regions.forEach(function (r) { if (!pick || r.area > pick.area) pick = r; });
+    regions.forEach(function (r) { if (r.id === centre && r.area > n * 0.12) pick = r; });
+    var inset = function () { var m = 0.03; return [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]; };
+    if (!pick || pick.area < n * 0.12 || pick.area > n * 0.97) return inset();
+    // four corners: extremes of x+y and x−y
+    var tl = null, tr = null, br = null, bl = null, a = Infinity, b = -Infinity, cc = -Infinity, dd = Infinity;
+    for (i = 0; i < n; i++) {
+      if (lab[i] !== pick.id) continue;
+      x = i % w; y = (i / w) | 0;
+      var s1 = x + y, s2 = x - y;
+      if (s1 < a) { a = s1; tl = [x, y]; } if (s1 > b) { b = s1; br = [x, y]; }
+      if (s2 > cc) { cc = s2; tr = [x, y]; } if (s2 < dd) { dd = s2; bl = [x, y]; }
+    }
+    var q = [tl, tr, br, bl].map(function (pt) { return [(pt[0] + 0.5) / k, (pt[1] + 0.5) / k]; });
+    if (quadArea(q) < W * H * 0.1) return inset();
+    return q;
+  }
+  function quadArea(q) {
+    var s = 0; for (var i = 0; i < 4; i++) { var a = q[i], b = q[(i + 1) % 4]; s += a[0] * b[1] - b[0] * a[1]; }
+    return Math.abs(s) / 2;
+  }
+  function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
+
+  // ---------------- straightening (perspective warp) ----------------
+  // homography mapping the unit square corners (0,0),(1,0),(1,1),(0,1) to the quad
+  function squareToQuad(q) {
+    var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
+    var dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+    var g = 0, hh = 0;
+    if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) {
+      var den = dx1 * dy2 - dx2 * dy1;
+      g = (sx * dy2 - dx2 * sy) / den; hh = (dx1 * sy - sx * dy1) / den;
+    }
+    return [x1 - x0 + g * x1, x3 - x0 + hh * x3, x0, y1 - y0 + g * y1, y3 - y0 + hh * y3, y0, g, hh];
+  }
+  // true width:height of the paper, undoing perspective (Zhang & He, "whiteboard scanning"),
+  // assuming the camera centre is the middle of the photo. Snaps to A4 when it is close.
+  function paperRatio(q, W, H) {
+    var top = dist(q[0], q[1]), bottom = dist(q[3], q[2]), left = dist(q[0], q[3]), right = dist(q[1], q[2]);
+    var simple = (top + bottom) / Math.max(1, left + right), r = simple;
+    try {
+      var u0 = W / 2, v0 = H / 2, P = function (p) { return [p[0] - u0, p[1] - v0, 1]; };
+      var m1 = P(q[0]), m2 = P(q[1]), m3 = P(q[3]), m4 = P(q[2]);
+      var cross = function (a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; };
+      var dot = function (a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+      var k2 = dot(cross(m1, m4), m3) / dot(cross(m2, m4), m3), k3 = dot(cross(m1, m4), m2) / dot(cross(m3, m4), m2);
+      var n2 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 * m2[2] - m1[2]], n3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 * m3[2] - m1[2]];
+      if (Math.abs(n2[2]) > 1e-6 && Math.abs(n3[2]) > 1e-6) {
+        var f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2]);
+        if (f2 > 0 && isFinite(f2)) {
+          var zr = Math.sqrt((n2[0] * n2[0] + n2[1] * n2[1] + f2 * n2[2] * n2[2]) / (n3[0] * n3[0] + n3[1] * n3[1] + f2 * n3[2] * n3[2]));
+          if (isFinite(zr) && zr > 0.2 && zr < 5) r = zr;
+        }
+      }
+    } catch (e) { r = simple; }
+    var a4 = 1 / Math.SQRT2;
+    if (Math.abs(r - a4) / a4 < 0.08) r = a4; else if (Math.abs(r - 1 / a4) / (1 / a4) < 0.08) r = 1 / a4;
+    return r;
+  }
+  function warp(src, q, rotate) {
+    var top = dist(q[0], q[1]), bottom = dist(q[3], q[2]), left = dist(q[0], q[3]), right = dist(q[1], q[2]);
+    var ratio = paperRatio(q, src.width, src.height), big = Math.max(top, bottom, left, right);
+    var ow = ratio >= 1 ? big : big * ratio, oh = ratio >= 1 ? big / ratio : big, k = Math.min(1, MAX_SIDE / Math.max(ow, oh));
+    ow = Math.max(16, Math.round(ow * k)); oh = Math.max(16, Math.round(oh * k));
+    var sw = src.width, sh = src.height, sd = src.getContext("2d").getImageData(0, 0, sw, sh).data;
+    var out = document.createElement("canvas"); out.width = ow; out.height = oh;
+    var og = out.getContext("2d"), od = og.createImageData(ow, oh), o = od.data;
+    var m = squareToQuad(q);
+    for (var y = 0; y < oh; y++) {
+      var v = (y + 0.5) / oh;
+      for (var x = 0; x < ow; x++) {
+        var u = (x + 0.5) / ow, z = m[6] * u + m[7] * v + 1;
+        var X = (m[0] * u + m[1] * v + m[2]) / z - 0.5, Y = (m[3] * u + m[4] * v + m[5]) / z - 0.5;
+        var xi = X | 0, yi = Y | 0, fx = X - xi, fy = Y - yi;
+        if (xi < 0) { xi = 0; fx = 0; } if (yi < 0) { yi = 0; fy = 0; }
+        if (xi >= sw - 1) { xi = sw - 2; fx = 1; } if (yi >= sh - 1) { yi = sh - 2; fy = 1; }
+        var i00 = (yi * sw + xi) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, di = (y * ow + x) * 4;
+        for (var c = 0; c < 3; c++) {
+          var top2 = sd[i00 + c] + (sd[i10 + c] - sd[i00 + c]) * fx, bot2 = sd[i01 + c] + (sd[i11 + c] - sd[i01 + c]) * fx;
+          o[di + c] = top2 + (bot2 - top2) * fy;
+        }
+        o[di + 3] = 255;
+      }
+    }
+    og.putImageData(od, 0, 0);
+    return rotate ? rotateCanvas(out, rotate) : out;
+  }
+  function rotateCanvas(cv, deg) {
+    deg = ((deg % 360) + 360) % 360; if (!deg) return cv;
+    var r = document.createElement("canvas"), sideways = deg === 90 || deg === 270;
+    r.width = sideways ? cv.height : cv.width; r.height = sideways ? cv.width : cv.height;
+    var g = r.getContext("2d"); g.translate(r.width / 2, r.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(cv, -cv.width / 2, -cv.height / 2);
+    return r;
+  }
+
+  // ---------------- clean-up filters ----------------
+  // "Clean document": divide out uneven lighting and shadows (estimated from a heavily blurred copy),
+  // so paper turns white and ink stays dark; black & white thresholds that result.
+  function applyFilter(cv, kind) {
+    if (kind === "color") return cv;
+    var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data;
+    var bg = null;
+    if (kind === "doc" || kind === "bw" || kind === "gray") {
+      var sw = Math.max(8, Math.round(w / 24)), sh = Math.max(8, Math.round(h / 24));
+      var s = document.createElement("canvas"); s.width = sw; s.height = sh;
+      var sg = s.getContext("2d"); sg.drawImage(cv, 0, 0, sw, sh);
+      // close dark text out of the background estimate: take the max of each pixel's neighbourhood
+      var sd = sg.getImageData(0, 0, sw, sh), sdd = sd.data, mx = new Uint8ClampedArray(sdd.length);
+      for (var y = 0; y < sh; y++) for (var x = 0; x < sw; x++) {
+        for (var c = 0; c < 3; c++) {
+          var best = 0;
+          for (var yy = Math.max(0, y - 1); yy <= Math.min(sh - 1, y + 1); yy++)
+            for (var xx = Math.max(0, x - 1); xx <= Math.min(sw - 1, x + 1); xx++) { var vv = sdd[(yy * sw + xx) * 4 + c]; if (vv > best) best = vv; }
+          mx[(y * sw + x) * 4 + c] = best;
+        }
+        mx[(y * sw + x) * 4 + 3] = 255;
+      }
+      sg.putImageData(new ImageData(mx, sw, sh), 0, 0);
+      var b = document.createElement("canvas"); b.width = w; b.height = h;
+      var bgc = b.getContext("2d"); bgc.imageSmoothingQuality = "high"; bgc.filter = "blur(" + Math.max(4, Math.round(Math.max(w, h) / 120)) + "px)";
+      bgc.drawImage(s, 0, 0, w, h);
+      bg = bgc.getImageData(0, 0, w, h).data;
+    }
+    for (var i = 0; i < d.length; i += 4) {
+      var r = d[i], gg = d[i + 1], bb = d[i + 2];
+      if (bg) {
+        r = Math.min(255, r * 245 / Math.max(40, bg[i])); gg = Math.min(255, gg * 245 / Math.max(40, bg[i + 1])); bb = Math.min(255, bb * 245 / Math.max(40, bg[i + 2]));
+      }
+      if (kind === "doc") {
+        // a little extra contrast; very light greys become white paper
+        r = curve(r); gg = curve(gg); bb = curve(bb);
+        d[i] = r; d[i + 1] = gg; d[i + 2] = bb;
+      } else {
+        var L = 0.299 * r + 0.587 * gg + 0.114 * bb;
+        if (kind === "bw") L = L > 165 ? 255 : L < 110 ? 0 : (L - 110) * 255 / 55;
+        else L = curve(L);
+        d[i] = d[i + 1] = d[i + 2] = L;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return cv;
+  }
+  function curve(v) { v = (v - 18) * 1.12; return v > 238 ? 255 : v < 0 ? 0 : v; }
+
+  function render(pg) {
+    var straight = warp(pg.src, pg.quad, pg.rotate);
+    pg.out = applyFilter(straight, pg.filter);
+    var t = document.createElement("canvas"), k = 220 / Math.max(pg.out.width, pg.out.height);
+    t.width = Math.max(1, Math.round(pg.out.width * k)); t.height = Math.max(1, Math.round(pg.out.height * k));
+    t.getContext("2d").drawImage(pg.out, 0, 0, t.width, t.height);
+    pg.thumb = t.toDataURL("image/jpeg", 0.8);
+    return pg;
+  }
+
+  // ---------------- PDF ----------------
+  function makePdf() {
+    var A4 = [595.28, 841.89];
+    return PDFLib.PDFDocument.create().then(function (doc) {
+      var chain = Promise.resolve();
+      pages.forEach(function (pg) {
+        chain = chain.then(function () {
+          return new Promise(function (ok) { pg.out.toBlob(ok, "image/jpeg", pg.filter === "bw" ? 0.82 : 0.8); })
+            .then(function (b) { return b.arrayBuffer(); })
+            .then(function (buf) { return doc.embedJpg(new Uint8Array(buf)); })
+            .then(function (img) {
+              var land = img.width > img.height, pw = land ? A4[1] : A4[0], ph = land ? A4[0] : A4[1];
+              var r = img.height / img.width, near = Math.abs(r - ph / pw) / (ph / pw) < 0.18;
+              if (!near) ph = pw * r;      // receipts, slips and odd sizes keep their own shape
+              var page = doc.addPage([pw, ph]), s = Math.min(pw / img.width, ph / img.height), w = img.width * s, h = img.height * s;
+              page.drawImage(img, { x:(pw - w) / 2, y:(ph - h) / 2, width:w, height:h });
+            });
+        });
+      });
+      return chain.then(function () { doc.setTitle("Scan"); doc.setProducer("PDF Workbench"); return doc.save(); });
+    });
+  }
+
+  // ---------------- UI ----------------
+  function css() {
+    if (document.getElementById("scCss")) return;
+    var s = el("style", { id:"scCss" });
+    s.textContent = [
+      ".sc-wrap{max-width:1100px;margin:0 auto;padding:26px 20px 60px}",
+      ".sc-wrap h1{font:800 clamp(26px,4vw,36px)/1.05 var(--font-display);letter-spacing:-.02em;margin:0 0 6px}",
+      ".sc-lede{color:var(--ink-soft);margin:0 0 18px;font-size:15.5px;max-width:62ch}",
+      ".sc-add{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}",
+      ".sc-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}",
+      "@media (max-width:860px){.sc-grid{grid-template-columns:1fr}}",
+      ".sc-stage{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;min-height:280px;position:relative}",
+      ".sc-edit{position:relative;touch-action:none;user-select:none;margin:0 auto;max-width:100%}",
+      ".sc-edit canvas{display:block;width:100%;height:auto;border-radius:4px}",
+      ".sc-h{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:rgba(15,123,95,.18);border:2.5px solid var(--accent);cursor:grab;touch-action:none}",
+      ".sc-h:active{cursor:grabbing;background:rgba(15,123,95,.35)}",
+      ".sc-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}",
+      ".sc-tools select{font:500 14px var(--font-ui);border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--panel);color:var(--ink)}",
+      ".sc-side h2{font:700 16px var(--font-ui);margin:0 0 10px}",
+      ".sc-list{display:flex;flex-direction:column;gap:10px}",
+      ".sc-pg{display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px;cursor:pointer}",
+      ".sc-pg.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-wash)}",
+      ".sc-pg img{width:64px;height:84px;object-fit:contain;background:#f3f4f1;border-radius:4px;flex:none}",
+      ".sc-pg .n{font-weight:700;font-size:14px}",
+      ".sc-pg .b{display:flex;gap:4px;margin-left:auto}",
+      ".sc-pg .b button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;width:30px;height:30px;cursor:pointer;font-size:14px}",
+      ".sc-pg .b button:hover{border-color:var(--accent);color:var(--accent)}",
+      ".sc-empty{display:grid;place-items:center;text-align:center;color:var(--ink-soft);min-height:250px;font-size:15px;line-height:1.5;padding:20px}",
+      ".sc-save{margin-top:16px;display:flex;flex-direction:column;gap:8px}",
+      ".sc-status{min-height:1.2em;font-size:13.5px;color:var(--ink-soft)}.sc-status.bad{color:var(--danger)}"
+    ].join("\n");
+    document.head.appendChild(s);
+  }
+
+  function mount(container) {
+    css(); root = container; root.textContent = "";
+    var cam = el("input", { type:"file", accept:"image/*", capture:"environment", hidden:true });
+    var pick = el("input", { type:"file", accept:"image/*", multiple:true, hidden:true });
+    [cam, pick].forEach(function (inp) { inp.addEventListener("change", function () { var f = Array.prototype.slice.call(inp.files || []); inp.value = ""; add(f); }); });
+    var wrap = el("div", { "class":"sc-wrap" }, [
+      el("h1", { text:"Scan to PDF" }),
+      el("p", { "class":"sc-lede", text:"Take or upload photos of paper documents. Each page is found, straightened and cleaned up like a scanner, then all pages are saved as one PDF. Your photos stay on this device." }),
+      el("div", { "class":"sc-add" }, [
+        el("button", { "class":"st-btn primary", type:"button", text:"Take a photo", onclick:function () { cam.click(); } }),
+        el("button", { "class":"st-btn", type:"button", text:"Choose photos", onclick:function () { pick.click(); } }),
+        cam, pick
+      ]),
+      el("div", { "class":"sc-grid" }, [
+        el("div", { "class":"sc-stage", id:"scStage" }),
+        el("aside", { "class":"sc-side" }, [
+          el("h2", { id:"scCount", text:"Pages" }),
+          el("div", { "class":"sc-list", id:"scList" }),
+          el("div", { "class":"sc-save" }, [
+            el("button", { "class":"st-btn primary", type:"button", id:"scSave", text:"Save as PDF", onclick:save }),
+            el("button", { "class":"st-btn", type:"button", id:"scEdit", text:"Open in editor", title:"Add text, sign, or make the text searchable", onclick:openEditor }),
+            el("div", { "class":"sc-status", id:"scStatus", role:"status", "aria-live":"polite" })
+          ])
+        ])
+      ])
+    ]);
+    root.appendChild(wrap);
+    // drop photos anywhere on the page
+    root.addEventListener("dragover", function (e) { e.preventDefault(); });
+    root.addEventListener("drop", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      add(Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []));
+    }, true);
+    paint();
+  }
+
+  function add(files) {
+    files = files.filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name); });
+    if (!files.length) { say("Choose photos (JPG or PNG).", true); return; }
+    busy = true; say("Reading " + files.length + " photo" + (files.length > 1 ? "s" : "") + "…");
+    var chain = Promise.resolve(), added = 0;
+    files.forEach(function (f) {
+      chain = chain.then(function () { return loadImage(f); }).then(function (cv) {
+        return tick().then(function () {
+          var pg = { src:cv, quad:detect(cv), rotate:0, filter:"doc", name:f.name };
+          render(pg); pages.push(pg); added++; sel = pages.length - 1; paint();
+        });
+      })["catch"](function (e) {
+        say((/heic|heif/i.test(f.name) ? "HEIC photos can't be opened in this browser. Set the camera to JPG (Most compatible) or choose another photo." : "Could not open " + f.name + ": " + (e.message || e)), true);
+      });
+    });
+    chain.then(function () { busy = false; if (added) say(added + " page" + (added > 1 ? "s" : "") + " added. Drag the corners if the edges aren't right."); });
+  }
+
+  function paint() {
+    var list = document.getElementById("scList"), stage = document.getElementById("scStage");
+    if (!list) return;
+    document.getElementById("scCount").textContent = pages.length ? pages.length + " page" + (pages.length > 1 ? "s" : "") : "Pages";
+    document.getElementById("scSave").disabled = !pages.length;
+    document.getElementById("scEdit").disabled = !pages.length;
+    list.textContent = "";
+    pages.forEach(function (pg, i) {
+      list.appendChild(el("div", { "class":"sc-pg" + (i === sel ? " on" : ""), onclick:function () { sel = i; paint(); } }, [
+        el("img", { src:pg.thumb, alt:"Page " + (i + 1) }),
+        el("div", null, [el("div", { "class":"n", text:"Page " + (i + 1) })]),
+        el("div", { "class":"b" }, [
+          el("button", { type:"button", title:"Move up", "aria-label":"Move page " + (i + 1) + " up", text:"↑", disabled:i === 0, onclick:function (e) { e.stopPropagation(); move(i, -1); } }),
+          el("button", { type:"button", title:"Move down", "aria-label":"Move page " + (i + 1) + " down", text:"↓", disabled:i === pages.length - 1, onclick:function (e) { e.stopPropagation(); move(i, 1); } }),
+          el("button", { type:"button", title:"Remove", "aria-label":"Remove page " + (i + 1), text:"✕", onclick:function (e) { e.stopPropagation(); pages.splice(i, 1); sel = Math.min(sel, pages.length - 1); paint(); } })
+        ])
+      ]));
+    });
+    stage.textContent = "";
+    if (sel < 0 || !pages[sel]) {
+      stage.appendChild(el("div", { "class":"sc-empty", html:"Take a photo of each paper, or choose several photos at once.<br>Lay the paper on a darker surface for the best edge detection." }));
+      return;
+    }
+    editor(stage, pages[sel]);
+  }
+  function move(i, d) { var p = pages.splice(i, 1)[0]; pages.splice(i + d, 0, p); sel = i + d; paint(); }
+
+  // corner editor for one page
+  function editor(stage, pg) {
+    var box = el("div", { "class":"sc-edit" }), cv = document.createElement("canvas");
+    var k = Math.min(760 / pg.src.width, 620 / pg.src.height, 1);
+    cv.width = Math.round(pg.src.width * k); cv.height = Math.round(pg.src.height * k);
+    box.style.width = "100%"; box.style.maxWidth = cv.width + "px"; box.appendChild(cv);
+    function draw() {
+      var g = cv.getContext("2d"); g.drawImage(pg.src, 0, 0, cv.width, cv.height);
+      g.fillStyle = "rgba(20,23,28,.45)"; g.beginPath(); g.rect(0, 0, cv.width, cv.height);
+      g.moveTo(pg.quad[0][0] * k, pg.quad[0][1] * k); for (var i = 3; i >= 1; i--) g.lineTo(pg.quad[i][0] * k, pg.quad[i][1] * k); g.closePath();
+      g.fill("evenodd");
+      g.strokeStyle = "#2fd29a"; g.lineWidth = 2.5; g.beginPath();
+      pg.quad.forEach(function (p, i) { if (i) g.lineTo(p[0] * k, p[1] * k); else g.moveTo(p[0] * k, p[1] * k); }); g.closePath(); g.stroke();
+    }
+    var handles = pg.quad.map(function (p, i) {
+      var h = el("div", { "class":"sc-h", role:"slider", "aria-label":["Top-left", "Top-right", "Bottom-right", "Bottom-left"][i] + " corner", tabindex:"0" });
+      function place() { h.style.left = (pg.quad[i][0] * k / cv.width * 100) + "%"; h.style.top = (pg.quad[i][1] * k / cv.height * 100) + "%"; }
+      place(); h._place = place;
+      h.addEventListener("pointerdown", function (e) {
+        e.preventDefault(); h.setPointerCapture(e.pointerId);
+        function mv(ev) {
+          var r = cv.getBoundingClientRect(), sc = pg.src.width / r.width;
+          pg.quad[i] = [Math.max(0, Math.min(pg.src.width, (ev.clientX - r.left) * sc)), Math.max(0, Math.min(pg.src.height, (ev.clientY - r.top) * sc))];
+          place(); draw();
+        }
+        function up() { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); refreshThumb(); }
+        h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+      });
+      h.addEventListener("keydown", function (e) {
+        var step = (e.shiftKey ? 20 : 4) / k, dx = { ArrowLeft:-step, ArrowRight:step }[e.key] || 0, dy = { ArrowUp:-step, ArrowDown:step }[e.key] || 0;
+        if (!dx && !dy) return; e.preventDefault();
+        pg.quad[i] = [Math.max(0, Math.min(pg.src.width, pg.quad[i][0] + dx)), Math.max(0, Math.min(pg.src.height, pg.quad[i][1] + dy))];
+        place(); draw(); refreshThumb();
+      });
+      box.appendChild(h); return h;
+    });
+    draw();
+    var thumbTimer = 0;
+    function refreshThumb() { clearTimeout(thumbTimer); thumbTimer = setTimeout(function () { render(pg); var im = document.querySelector(".sc-pg.on img"); if (im) im.src = pg.thumb; }, 120); }
+    var f = el("select", { "aria-label":"Look" });
+    FILTERS.forEach(function (x) { f.appendChild(el("option", { value:x[0], text:x[1], selected:pg.filter === x[0] })); });
+    f.addEventListener("change", function () { pg.filter = f.value; render(pg); paint(); });
+    stage.appendChild(box);
+    stage.appendChild(el("div", { "class":"sc-tools" }, [
+      f,
+      el("button", { "class":"st-btn small", type:"button", text:"Rotate ↻", title:"Rotate the scanned page", onclick:function () { pg.rotate = (pg.rotate + 90) % 360; render(pg); paint(); } }),
+      el("button", { "class":"st-btn small", type:"button", text:"Find edges again", onclick:function () { pg.quad = detect(pg.src); render(pg); paint(); } }),
+      el("button", { "class":"st-btn small", type:"button", text:"Use whole photo", onclick:function () { var W = pg.src.width, H = pg.src.height; pg.quad = [[0, 0], [W, 0], [W, H], [0, H]]; render(pg); paint(); } }),
+      el("button", { "class":"st-btn small", type:"button", text:"Preview result", onclick:function () { preview(pg); } })
+    ]));
+  }
+  function preview(pg) {
+    var d = el("dialog", { "class":"pwc-dlg", style:"max-width:min(900px,96vw);width:auto;padding:0;border:0;border-radius:12px;background:var(--panel)" });
+    var img = el("img", { src:pg.out.toDataURL("image/jpeg", 0.85), alt:"Scanned page", style:"display:block;max-width:min(880px,94vw);max-height:84vh;margin:10px auto" });
+    d.appendChild(img);
+    d.appendChild(el("div", { style:"text-align:center;padding:0 0 12px" }, [el("button", { "class":"st-btn", type:"button", text:"Close", onclick:function () { d.close(); } })]));
+    d.addEventListener("close", function () { d.remove(); });
+    document.body.appendChild(d); d.showModal();
+  }
+
+  function fileName() {
+    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return "scan-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".pdf";
+  }
+  function save() {
+    if (!pages.length || busy) return;
+    busy = true; say("Making the PDF…");
+    makePdf().then(function (bytes) {
+      var name = fileName(), url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
+      var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      say("Downloaded " + name + " (" + pages.length + " page" + (pages.length > 1 ? "s" : "") + ", " + Math.max(1, Math.round(bytes.length / 1024)) + " KB).");
+    })["catch"](function (e) { say("Could not make the PDF: " + (e.message || e), true); }).then(function () { busy = false; });
+  }
+  function openEditor() {
+    if (!pages.length || busy) return;
+    busy = true; say("Opening in the editor…");
+    makePdf().then(function (bytes) { busy = false; window.PW.openBytes(bytes, fileName()); })
+      ["catch"](function (e) { busy = false; say("Could not make the PDF: " + (e.message || e), true); });
+  }
+
+  window.PWScan = { mount:mount, _detect:detect, _warp:warp, _filter:applyFilter, _pages:function () { return pages; }, _add:add, _makePdf:makePdf };
+})();
