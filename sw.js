@@ -1,9 +1,10 @@
 /* PDF Workbench service worker: makes the editor load fast and work offline.
-   Pages: network first (so a new release shows up at once), cached copy when offline.
-   Site files (scripts, fonts, icons): served from cache and refreshed in the background.
+   Pages and scripts: network first (so a new release shows up at once and pages and scripts never
+   mismatch), cached copy when offline.
+   Fonts and icons: served from cache and refreshed in the background.
    Text-recognition engine from jsDelivr: cached after first use so scanned-page editing works offline.
    Documents are never fetched or cached: they are opened from the user's disk. */
-var VERSION = "pw-v3";
+var VERSION = "pw-v4";
 var CORE = [
   "./", "index.html", "privacy.html", "terms.html", "about.html", "manifest.webmanifest",
   "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/pdf-lib.min.js",
@@ -39,12 +40,12 @@ self.addEventListener("fetch", function (e) {
   }
   if (url.origin !== self.location.origin) return;
 
-  if (req.mode === "navigate" || /\.html?$/.test(url.pathname) || url.pathname.endsWith("/")) {
+  if (req.mode === "navigate" || /\.(html?|js|webmanifest)$/.test(url.pathname) || url.pathname.endsWith("/")) {
     e.respondWith(fetch(req).then(function (res) {
       if (res.ok) { var copy = res.clone(); caches.open(VERSION).then(function (c) { c.put(req, copy); }); }
       return res;
     }).catch(function () {
-      return caches.match(req, { ignoreSearch:true }).then(function (hit) { return hit || caches.match("index.html"); });
+      return caches.match(req, { ignoreSearch:true }).then(function (hit) { return hit || (req.mode === "navigate" ? caches.match("index.html") : Response.error()); });
     }));
     return;
   }
