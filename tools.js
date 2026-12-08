@@ -543,6 +543,12 @@
 
   // ======================= PDF TO WORD =======================
   function xmlEsc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ""); }
+  function sameBytes(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i += 97) if (a[i] !== b[i]) return false;
+    for (i = a.length - 64; i < a.length; i++) if (i >= 0 && a[i] !== b[i]) return false;
+    return true;
+  }
   function wordFont(name) {
     var n = (name || "").replace(/^[A-Z]{6}\+/, "");
     if (/courier|mono|consol/i.test(n)) return "Courier New";
@@ -614,7 +620,16 @@
         var big = imgs.filter(function (m2) { return m2.w * m2.h > vp.width * vp.height * 0.5; });
         var noText = items.filter(function (it) { return it.s.trim(); }).length < 3;
         return Promise.all(imgs.map(function (m2) {
-          return imageToPng(pg, m2.id).then(function (png) { if (png) { m2.png = png; m2.idx = media.length; media.push(png); } });
+          return imageToPng(pg, m2.id).then(function (png) {
+            if (!png) return;
+            // the same picture on several pages (a signature, a logo) is stored once
+            var key = png.bytes.length + ":" + png.w + "x" + png.h;
+            for (var mi = 0; mi < media.length; mi++) {
+              var o = media[mi];
+              if (o.key === key && sameBytes(o.bytes, png.bytes)) { m2.png = o; m2.idx = mi; return; }
+            }
+            png.key = key; m2.png = png; m2.idx = media.length; media.push(png);
+          });
         })).then(function () {
           if (noText && big.length) scanned++;
           pdata.imgs = imgs.filter(function (m2) { return m2.png; });
@@ -670,6 +685,33 @@
       }
 
       // text items -> lines -> paragraphs, and images placed in reading order
+      // runs, text, extent and tab positions of a line (or a piece of one) from its items
+      function finishLine(L) {
+        L.x0 = L.items[0].x;
+        var last = L.items[L.items.length - 1]; L.x1 = last.x + last.w;
+        var runs = [], prev = null;
+        L.tabs = [];
+        L.items.forEach(function (it) {
+          var text = it.s;
+          if (prev) {
+            var gap = it.x - (prev.x + prev.w);
+            if (gap > it.size * 2.2) { text = "\t" + text.replace(/^\s+/, ""); L.tabs.push(it.x); }
+            else if (gap > it.size * 0.18 && !/\s$/.test(prev.s) && !/^\s/.test(text)) text = " " + text;
+          }
+          var r = runs[runs.length - 1];
+          var sz = Math.round(it.size * 2) / 2;
+          if (r && r.bold === it.bold && r.italic === it.italic && r.size === sz && r.family === it.family) r.text += text;
+          else runs.push({ text:text, bold:it.bold, italic:it.italic, size:sz, family:it.family });
+          prev = it;
+        });
+        L.runs = runs;
+        L.text = runs.map(function (r) { return r.text; }).join("");
+        return L;
+      }
+      function joinSegs(segs, yb) {
+        var items = []; segs.forEach(function (sg) { items = items.concat(sg.items); });
+        return finishLine({ yb:yb, size:Math.max.apply(null, segs.map(function (sg) { return sg.size; })), items:items });
+      }
       function prepLines(pdata) {
         var items = pdata.items.slice().sort(function (a, b) { return a.yb - b.yb || a.x - b.x; });
         var lines = [];
@@ -683,26 +725,14 @@
         });
         lines.forEach(function (L) {
           L.items.sort(function (a, b) { return a.x - b.x; });
-          L.x0 = L.items[0].x;
-          var last = L.items[L.items.length - 1]; L.x1 = last.x + last.w;
-          // runs: join items, adding spaces where the gap says so
-          var runs = [], prev = null;
-          L.tabs = [];
+          finishLine(L);
+          // pieces of the line separated by wide gaps (columns)
+          var segs = [], cur = null, prev = null;
           L.items.forEach(function (it) {
-            var text = it.s;
-            if (prev) {
-              var gap = it.x - (prev.x + prev.w);
-              if (gap > it.size * 2.2) { text = "\t" + text.replace(/^\s+/, ""); L.tabs.push(it.x); }
-              else if (gap > it.size * 0.18 && !/\s$/.test(prev.s) && !/^\s/.test(text)) text = " " + text;
-            }
-            var r = runs[runs.length - 1];
-            var sz = Math.round(it.size * 2) / 2;
-            if (r && r.bold === it.bold && r.italic === it.italic && r.size === sz && r.family === it.family) r.text += text;
-            else runs.push({ text:text, bold:it.bold, italic:it.italic, size:sz, family:it.family });
-            prev = it;
+            if (!cur || it.x - (prev.x + prev.w) > it.size * 2.2) { cur = { yb:L.yb, size:0, items:[] }; segs.push(cur); }
+            cur.items.push(it); cur.size = Math.max(cur.size, it.size); prev = it;
           });
-          L.runs = runs;
-          L.text = runs.map(function (r) { return r.text; }).join("");
+          L.segs = segs.map(function (sg) { return finishLine(sg); }).filter(function (sg) { return sg.text.trim(); });
         });
         lines = lines.filter(function (L) { return L.text.trim(); });
         lines.forEach(function (L) { L.zone = L.yb < pdata.h * 0.075 ? "top" : L.yb > pdata.h * 0.93 ? "bottom" : ""; });
@@ -729,14 +759,12 @@
         });
         return hf;
       }
-      function buildBlocks(pdata, imgs) {
-        var lines = pdata.lines.filter(function (L) { return !L.hf; });
-        var left = lines.length ? Math.min.apply(null, lines.map(function (L) { return L.x0; })) : 72;
-        var right = lines.length ? Math.max.apply(null, lines.map(function (L) { return L.x1; })) : pdata.w - 72;
-        left = Math.max(18, Math.min(left, pdata.w * 0.3)); right = Math.min(pdata.w - 18, Math.max(right, pdata.w * 0.7));
-        pdata.margins = { left:left, right:pdata.w - right, top:lines.length ? Math.max(18, lines[0].yb - lines[0].size) : 72 };
-        var contentW = right - left, mid = (left + right) / 2;
+      // lines -> paragraphs within a column [left, right]
+      function makeParas(lines, left, right) {
+        var contentW = Math.max(1, right - left), mid = (left + right) / 2;
+        var narrow = contentW < 160;            // a label column: short lines still belong together
         function align(L) {
+          if (narrow) return "left";              // labels are left-aligned; short lines only look centred
           var w = L.x1 - L.x0;
           if (w < contentW * 0.85 && Math.abs((L.x0 + L.x1) / 2 - mid) < contentW * 0.04 && L.x0 > left + contentW * 0.05) return "center";
           if (w < contentW * 0.7 && Math.abs(L.x1 - right) < 4 && L.x0 > left + contentW * 0.3) return "right";
@@ -748,14 +776,16 @@
           if (P) {
             var gap = L.yb - P.lastYb, lh = P.lastSize * 1.55;
             var same = gap > 0 && gap <= Math.max(lh, P.lineGap ? P.lineGap * 1.25 : 0) && Math.abs(L.size - P.size) < 1.2 && a === P.align &&
-                       (a !== "left" || Math.abs(L.x0 - P.x) < P.size * 1.2 || (P.lines === 1 && L.x0 < P.x && L.x0 >= left - 2)) &&
-                       !/^\s*([\u2022\u25cf\u25aa\-–•▪◦]|\d{1,2}[.)]|[a-z][.)])\s/.test(L.text) &&
-                       P.lastX1 > right - contentW * 0.25 && !L.tabs.length && !P.tabs.length;
+                       (a !== "left" || Math.abs(L.x0 - P.x) < P.size * (narrow ? 2.6 : 1.2) || (P.lines === 1 && L.x0 < P.x && L.x0 >= left - 2)) &&
+                       !/^\s*([•●▪\-–•▪◦]|\d{1,2}[.)]|[a-z][.)])\s/.test(L.text) &&
+                       (narrow || P.lastX1 > right - contentW * 0.25) && !L.tabs.length && !P.tabs.length;
             if (same) {
               P.lineGap = P.lineGap || gap;
               var lastRun = P.runs[P.runs.length - 1];
-              var joinSpace = /[-\u00ad]$/.test(lastRun.text) ? "" : " ";
-              if (joinSpace === "" ) lastRun.text = lastRun.text.replace(/\u00ad$/, "");
+              var joinSpace = /[-­]$/.test(lastRun.text) ? "" : " ";
+              // a word wrapped without a hyphen in a narrow column ("Representati" + "ons,")
+              if (narrow && /[a-z]$/.test(lastRun.text) && /^[a-z]/.test(L.text.trim()) && P.lastX1 >= right - P.lastSize * 0.9) joinSpace = "";
+              if (joinSpace === "") lastRun.text = lastRun.text.replace(/­$/, "");
               L.runs.forEach(function (r, ri) {
                 var t = ri === 0 ? joinSpace + r.text.replace(/^\s+/, "") : r.text;
                 var lr = P.runs[P.runs.length - 1];
@@ -768,20 +798,114 @@
             }
           }
           P = { t:"p", runs:L.runs.map(function (r) { return Object.assign({}, r); }), x:L.x0, top:L.yb - L.size, yb:L.yb, lastYb:L.yb,
-                size:L.size, lastSize:L.size, align:L.tabs.length ? "left" : a, lines:1, lastX1:L.x1, firstIndent:0, tabs:L.tabs.slice(), x1:L.x1 };
+                size:L.size, lastSize:L.size, align:L.tabs.length ? "left" : a, lines:1, lastX1:L.x1, firstIndent:0, tabs:L.tabs.slice(), x1:L.x1,
+                colLeft:left, colRight:right };
           paras.push(P);
         });
-        var blocks = paras.map(function (p) { return { kind:"p", y:p.top, p:p }; });
-        imgs.forEach(function (m) { blocks.push({ kind:"img", y:m.y, m:m }); });
-        blocks.sort(function (a, b) { return a.y - b.y; });
-        // space above each block, from the gap to the previous one
-        var prevBottom = pdata.margins.top;
-        blocks.forEach(function (b) {
-          var top = b.y, bottom = b.kind === "p" ? b.p.lastYb + b.p.lastSize * 0.3 : b.m.y + b.m.h;
+        return paras;
+      }
+      // Documents laid out with a narrow label column on the left and the text on the right
+      // (contracts: "5. Warranties | 1. The Seller represents…"). Returns where the text column starts.
+      function labelColumn(lines, left, right) {
+        var segs = []; lines.forEach(function (L) { segs = segs.concat(L.segs || []); });
+        var bins = {};
+        segs.forEach(function (sg) { if (sg.x0 > left + 50) { var k = Math.round(sg.x0 / 3); bins[k] = (bins[k] || 0) + 1; } });
+        var best = 0, bk = null;
+        Object.keys(bins).forEach(function (k) { var c = (bins[k] || 0) + (bins[+k - 1] || 0) + (bins[+k + 1] || 0); if (c > best) { best = c; bk = +k; } });
+        if (bk === null || best < Math.max(6, lines.length * 0.3)) return 0;
+        var bx = Infinity;
+        segs.forEach(function (sg) { if (Math.abs(sg.x0 / 3 - bk) <= 1.5) bx = Math.min(bx, sg.x0); });
+        if (bx - left < 55 || bx > left + (right - left) * 0.45) return 0;
+        var labels = segs.filter(function (sg) { return sg.x0 < bx - 20 && sg.x1 < bx - 3 && /[A-Za-z]{3,}/.test(sg.text); });
+        var crossing = lines.filter(function (L) { return (L.segs || []).some(function (sg) { return sg.x0 < bx - 3 && sg.x1 > bx + 30; }); });
+        if (labels.length < 2 || crossing.length > lines.length * 0.35) return 0;
+        return bx;
+      }
+      function spaceOut(list, startTop) {
+        var prevBottom = startTop;
+        list.forEach(function (b) {
+          var top = b.y, bottom = b.kind === "p" ? b.p.lastYb + b.p.lastSize * 0.3 : b.kind === "img" ? b.m.y + b.m.h : b.bottom;
           b.before = Math.max(0, top - prevBottom - (b.kind === "p" ? b.p.size * 0.25 : 0));
           prevBottom = Math.max(prevBottom, bottom);
         });
-        pdata.blocks = blocks; pdata.left = left; pdata.right = right;
+      }
+      function buildBlocks(pdata, imgs) {
+        var lines = pdata.lines.filter(function (L) { return !L.hf; });
+        var left = lines.length ? Math.min.apply(null, lines.map(function (L) { return L.x0; })) : 72;
+        var right = lines.length ? Math.max.apply(null, lines.map(function (L) { return L.x1; })) : pdata.w - 72;
+        left = Math.max(18, Math.min(left, pdata.w * 0.3)); right = Math.min(pdata.w - 18, Math.max(right, pdata.w * 0.7));
+        pdata.margins = { left:left, right:pdata.w - right, top:lines.length ? Math.max(18, lines[0].yb - lines[0].size) : 72 };
+        pdata.left = left; pdata.right = right;
+        function pBlock(p) { return { kind:"p", y:p.top, p:p }; }
+        var bx = labelColumn(lines, left, right);
+        var blocks;
+        if (!bx) {
+          blocks = makeParas(lines, left, right).map(pBlock);
+          imgs.forEach(function (m) { blocks.push({ kind:"img", y:m.y, m:m }); });
+          blocks.sort(function (a, b) { return a.y - b.y; });
+          spaceOut(blocks, pdata.margins.top);
+          pdata.blocks = blocks; pageEnd(pdata); return;
+        }
+        // split every line into its label part and its text part
+        var labL = [], bodL = [], fullL = [];
+        lines.forEach(function (L) {
+          var sg = [];
+          // a piece that runs across the column edge with a word gap right at the edge is two pieces
+          (L.segs || [L]).forEach(function (g) {
+            if (g.x0 < bx - 3 && g.x1 > bx + 2) {
+              for (var k = 1; k < g.items.length; k++) {
+                var pr = g.items[k - 1], it = g.items[k];
+                if (it.x >= bx - 4 && pr.x + pr.w <= bx + 1 && it.x - (pr.x + pr.w) >= it.size * 0.25) {
+                  sg.push(finishLine({ yb:L.yb, size:g.size, items:g.items.slice(0, k) }));
+                  sg.push(finishLine({ yb:L.yb, size:g.size, items:g.items.slice(k) }));
+                  return;
+                }
+              }
+            }
+            sg.push(g);
+          });
+          if (sg.some(function (g) { return g.x0 < bx - 3 && g.x1 > bx + 2; })) { fullL.push(L); return; }
+          var lab = sg.filter(function (g) { return g.x1 <= bx + 2; }), bod = sg.filter(function (g) { return g.x0 >= bx - 3; });
+          if (lab.length) labL.push(joinSegs(lab, L.yb));
+          if (bod.length) bodL.push(joinSegs(bod, L.yb));
+        });
+        var ev = [];
+        makeParas(labL, left, bx - 4).forEach(function (p) { ev.push({ t:"L", y:p.top, b:pBlock(p) }); });
+        makeParas(bodL, bx, right).forEach(function (p) { ev.push({ t:"B", y:p.top, b:pBlock(p) }); });
+        makeParas(fullL, left, right).forEach(function (p) { ev.push({ t:"F", y:p.top, b:pBlock(p) }); });
+        imgs.forEach(function (m) { ev.push({ t:m.x >= bx - 3 ? "B" : "F", y:m.y, b:{ kind:"img", y:m.y, m:m } }); });
+        ev.sort(function (a, b) { return a.y - b.y; });
+        blocks = []; var table = null, row = null;
+        ev.forEach(function (e) {
+          if (e.t === "F") { table = null; row = null; blocks.push(e.b); return; }
+          if (e.t === "L") {
+            if (!table) { table = { kind:"table", y:e.y, bottom:e.y, rows:[], bx:bx, left:left, right:right }; blocks.push(table); }
+            if (!row || row.body.length) { row = { label:[], body:[], y:e.y }; table.rows.push(row); }
+            row.label.push(e.b);
+          } else if (row) row.body.push(e.b);
+          else { blocks.push(e.b); return; }
+          var bot = e.b.kind === "p" ? e.b.p.lastYb + e.b.p.lastSize * 0.3 : e.b.m.y + e.b.m.h;
+          table.bottom = Math.max(table.bottom, bot);
+        });
+        blocks.forEach(function (b) {
+          if (b.kind !== "table") return;
+          b.rows.forEach(function (r, ri) {
+            var top = ri ? b.rows[ri - 1].bottom || r.y : r.y;
+            spaceOut(r.label, r.y); spaceOut(r.body, r.y);
+            r.label.concat(r.body).forEach(function (x) { r.bottom = Math.max(r.bottom || 0, x.kind === "p" ? x.p.lastYb + x.p.lastSize * 0.3 : x.m.y + x.m.h); });
+            r.before = Math.max(0, r.y - top - 4);
+          });
+        });
+        spaceOut(blocks, pdata.margins.top);
+        pdata.blocks = blocks;
+        pageEnd(pdata);
+      }
+      function pageEnd(pdata) {
+        var end = 0;
+        pdata.blocks.forEach(function (b) {
+          end = Math.max(end, b.kind === "p" ? b.p.lastYb : b.kind === "img" ? b.m.y + b.m.h : b.bottom || 0);
+        });
+        pdata.endY = end;
       }
 
       return nextPage().then(function () {
@@ -824,56 +948,87 @@
         '<w:pgMar w:top="' + Math.round(Math.min(m.top, 144) * TW) + '" w:right="' + Math.round(Math.max(18, Math.min(m.right, 144)) * TW) + '" w:bottom="' + Math.round(54 * TW) + '" w:left="' + Math.round(Math.max(18, Math.min(m.left, 144)) * TW) + '" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>';
     }
     var imgId = 1;
+    function runsXml(p) {
+      var out = [];
+      p.runs.forEach(function (r) {
+        var rPr = '<w:rFonts w:ascii="' + xmlEsc(r.family || "Arial") + '" w:hAnsi="' + xmlEsc(r.family || "Arial") + '" w:cs="' + xmlEsc(r.family || "Arial") + '"/>' +
+          (r.bold ? "<w:b/>" : "") + (r.italic ? "<w:i/>" : "") + '<w:sz w:val="' + Math.max(2, Math.round((r.size || 11) * 2)) + '"/>';
+        r.text.split("\t").forEach(function (part, k) {
+          if (k > 0) out.push('<w:r><w:rPr>' + rPr + '</w:rPr><w:tab/></w:r>');
+          if (part) out.push('<w:r><w:rPr>' + rPr + '</w:rPr><w:t xml:space="preserve">' + xmlEsc(part) + '</w:t></w:r>');
+        });
+      });
+      return out.join("");
+    }
+    // one paragraph (text or picture); "origin" is the x where this column starts, "maxW" its width
+    function blockXml(b, origin, colRight, maxW, extraPPr) {
+      var pPr = [extraPPr || ""], before = Math.round(Math.min(b.before || 0, 72) * TW);
+      if (b.kind === "p") {
+        var p = b.p, ind = Math.max(0, Math.round((p.x - origin) * TW));
+        pPr.push('<w:spacing w:before="' + before + '" w:after="0"' + (p.lineGap ? ' w:line="' + Math.round(p.lineGap * TW) + '" w:lineRule="atLeast"' : "") + '/>');
+        if (ind || p.firstIndent) pPr.push('<w:ind w:left="' + ind + '"' + (p.firstIndent ? ' w:firstLine="' + Math.round(p.firstIndent * TW) + '"' : "") + '/>');
+        if (p.tabs && p.tabs.length) {
+          pPr.push('<w:tabs>' + p.tabs.map(function (tx, ti) {
+            var lastSeg = ti === p.tabs.length - 1, rightAligned = lastSeg && Math.abs(p.x1 - colRight) < 6;
+            return rightAligned ? '<w:tab w:val="right" w:pos="' + Math.round((colRight - origin) * TW) + '"/>' : '<w:tab w:val="left" w:pos="' + Math.max(0, Math.round((tx - origin) * TW)) + '"/>';
+          }).join("") + '</w:tabs>');
+        }
+        if (p.align !== "left") pPr.push('<w:jc w:val="' + (p.align === "center" ? "center" : "right") + '"/>');
+        return '<w:p><w:pPr>' + pPr.join("") + '</w:pPr>' + runsXml(p) + '</w:p>';
+      }
+      var m = b.m, s = Math.min(1, maxW / m.w), cx = Math.round(m.w * s * EMU), cy = Math.round(m.h * s * EMU);
+      var indImg = Math.max(0, Math.round((m.x - origin) * TW));
+      pPr.push('<w:spacing w:before="' + before + '" w:after="0"/>');
+      if (indImg && s === 1 && m.x + m.w <= colRight + 2) pPr.push('<w:ind w:left="' + indImg + '"/>');
+      var id = imgId++;
+      return '<w:p><w:pPr>' + pPr.join("") + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + id + '" name="Picture ' + id + '"/>' +
+        '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="' + id + '" name="image' + (m.idx + 1) + '"/><pic:cNvPicPr/></pic:nvPicPr>' +
+        '<pic:blipFill><a:blip r:embed="rIdImg' + (m.idx + 1) + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>' +
+        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+    }
+    // label column + text column, as a borderless two-column table
+    function tableXml(t) {
+      var w1 = Math.round((t.bx - t.left) * TW), w2 = Math.round((t.right - t.bx) * TW);
+      var rows = t.rows.map(function (r, ri) {
+        function cell(list, w, origin, colRight) {
+          var inner = list.map(function (x, i) {
+            var extra = i === 0 && r.before ? '' : '';
+            if (i === 0) x.before = r.before || 0;
+            return blockXml(x, origin, colRight, colRight - origin);
+          }).join("") || "<w:p/>";
+          return '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + inner + '</w:tc>';
+        }
+        return '<w:tr>' + cell(r.label, w1, t.left, t.bx - 4) + cell(r.body, w2, t.bx, t.right) + '</w:tr>';
+      }).join("");
+      return '<w:tbl><w:tblPr><w:tblW w:w="' + (w1 + w2) + '" w:type="dxa"/><w:tblLayout w:type="fixed"/>' +
+        '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="115" w:type="dxa"/></w:tblCellMar>' +
+        '<w:tblLook w:val="0000"/></w:tblPr><w:tblGrid><w:gridCol w:w="' + w1 + '"/><w:gridCol w:w="' + w2 + '"/></w:tblGrid>' + rows + '</w:tbl>';
+    }
     pages.forEach(function (pg, pi) {
       var lastOfPage = pi === pages.length - 1;
       var blocks = pg.blocks;
-      if (!blocks.length) blocks = [{ kind:"p", before:0, p:{ runs:[{ text:"", size:11 }], align:"left", x:pg.left || 72, firstIndent:0, size:11 } }];
+      var lm = pg.left || 72, rm = pg.right || (pg.w - 72);
+      if (!blocks.length) blocks = [{ kind:"p", before:0, p:{ runs:[{ text:"", size:11 }], align:"left", x:lm, firstIndent:0, size:11 } }];
+      if (pi > 0 && blocks[0] && !(pages[pi - 1].endY < pages[pi - 1].h * 0.72)) blocks[0].before = Math.min(blocks[0].before || 0, 6);
       blocks.forEach(function (b, bi) {
-        var pPr = [], runs = [];
-        var pageBreakBefore = bi === 0 && pi > 0 && same;
-        if (pageBreakBefore) pPr.push('<w:pageBreakBefore/>');
-        var before = Math.round(Math.min(b.before || 0, 72) * TW);
-        if (b.kind === "p") {
-          var p = b.p, ind = Math.max(0, Math.round((p.x - (pg.left || 72)) * TW));
-          // line spacing as in the PDF ("at least", so larger text never gets clipped)
-          pPr.push('<w:spacing w:before="' + before + '" w:after="0"' + (p.lineGap ? ' w:line="' + Math.round(p.lineGap * TW) + '" w:lineRule="atLeast"' : "") + '/>');
-          if (ind || p.firstIndent) pPr.push('<w:ind w:left="' + ind + '"' + (p.firstIndent ? ' w:firstLine="' + Math.round(p.firstIndent * TW) + '"' : "") + '/>');
-          if (p.tabs && p.tabs.length) {
-            // columns on one line (e.g. "Date ........ 07 Dec"): tab stops where the text sat in the PDF
-            var lm = pg.left || 72, rm = pg.right || (pg.w - 72);
-            pPr.push('<w:tabs>' + p.tabs.map(function (tx, ti) {
-              var lastSeg = ti === p.tabs.length - 1, rightAligned = lastSeg && Math.abs(p.x1 - rm) < 6;
-              return rightAligned ? '<w:tab w:val="right" w:pos="' + Math.round((rm - lm) * TW) + '"/>' : '<w:tab w:val="left" w:pos="' + Math.max(0, Math.round((tx - lm) * TW)) + '"/>';
-            }).join("") + '</w:tabs>');
-          }
-          if (p.align !== "left") pPr.push('<w:jc w:val="' + (p.align === "center" ? "center" : "right") + '"/>');
-          p.runs.forEach(function (r) {
-            var rPr = '<w:rFonts w:ascii="' + xmlEsc(r.family || "Arial") + '" w:hAnsi="' + xmlEsc(r.family || "Arial") + '" w:cs="' + xmlEsc(r.family || "Arial") + '"/>' +
-              (r.bold ? "<w:b/>" : "") + (r.italic ? "<w:i/>" : "") + '<w:sz w:val="' + Math.max(2, Math.round((r.size || 11) * 2)) + '"/>';
-            r.text.split("\t").forEach(function (part, k) {
-              if (k > 0) runs.push('<w:r><w:rPr>' + rPr + '</w:rPr><w:tab/></w:r>');
-              if (part) runs.push('<w:r><w:rPr>' + rPr + '</w:rPr><w:t xml:space="preserve">' + xmlEsc(part) + '</w:t></w:r>');
-            });
-          });
-        } else {
-          var m = b.m, maxW = pg.w - (pg.margins ? pg.margins.left + pg.margins.right : 144);
-          var s = Math.min(1, maxW / m.w), cx = Math.round(m.w * s * EMU), cy = Math.round(m.h * s * EMU);
-          var indImg = Math.max(0, Math.round((m.x - (pg.left || 72)) * TW));
-          pPr.push('<w:spacing w:before="' + before + '" w:after="0"/>');
-          if (indImg && s === 1) pPr.push('<w:ind w:left="' + indImg + '"/>');
-          var id = imgId++;
-          runs.push('<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + id + '" name="Picture ' + id + '"/>' +
-            '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
-            '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-            '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="' + id + '" name="image' + (m.idx + 1) + '"/><pic:cNvPicPr/></pic:nvPicPr>' +
-            '<pic:blipFill><a:blip r:embed="rIdImg' + (m.idx + 1) + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
-            '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>' +
-            '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>');
+        // let text flow from page to page; keep a page break only where the PDF page ended early on purpose
+        var prevPg = pages[pi - 1];
+        var newPage = bi === 0 && pi > 0 && same && prevPg && prevPg.endY !== undefined && prevPg.endY < prevPg.h * 0.72;
+        var endSection = !same && bi === blocks.length - 1 && !lastOfPage;       // pages of different sizes get their own section
+        if (b.kind === "table") {
+          if (newPage) body.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>');
+          body.push(tableXml(b));
+          if (endSection) body.push('<w:p><w:pPr>' + sectPr(pg) + '</w:pPr></w:p>');
+          else if (blocks[bi + 1] && blocks[bi + 1].kind === "table") body.push('<w:p/>');
+          return;
         }
-        // pages of different sizes get their own section
-        var endSection = !same && bi === blocks.length - 1 && !lastOfPage;
-        if (endSection) pPr.push(sectPr(pg));
-        body.push('<w:p><w:pPr>' + pPr.join("") + '</w:pPr>' + runs.join("") + '</w:p>');
+        var extra = (newPage ? '<w:pageBreakBefore/>' : "");
+        var x = blockXml(b, lm, rm, rm - lm, extra);
+        if (endSection) x = x.replace("</w:pPr>", sectPr(pg) + "</w:pPr>");
+        body.push(x);
       });
     });
     var doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
