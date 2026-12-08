@@ -61,7 +61,7 @@
     });
   }
   function prepare() {
-    if (!configLoad) configLoad = (window.PW_FIREBASE !== undefined ? Promise.resolve() : loadScript("firebase-config.js")["catch"](function () {}))
+    if (!configLoad) configLoad = (window.PW_FIREBASE !== undefined ? Promise.resolve() : loadScript("firebase-config.js?v=" + ((window.PW && window.PW.build) || ""))["catch"](function () {}))
       .then(function () { CONFIG = window.PW_FIREBASE || null; return !!CONFIG; });
     return configLoad;
   }

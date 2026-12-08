@@ -855,7 +855,7 @@
   function cloud() { return window.PWCloud && window.PWCloud.active() ? window.PWCloud : null; }
   function startCloud(slot) {
     if (cloudStart) return cloudStart;
-    cloudStart = loadScript("cloud.js").then(function () {
+    cloudStart = loadScript("cloud.js?v=" + ((window.PW && window.PW.build) || "")).then(function () {
       var C = window.PWCloud;
       if (!C) return;
       return C.prepare().then(function (ok) {

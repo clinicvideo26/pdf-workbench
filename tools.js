@@ -15,7 +15,7 @@
   var scanLoading = null;
   function scanView(main) {
     main.appendChild(el("p", { style:"padding:40px;text-align:center;color:var(--ink-soft)", text:"Loading the scanner…" }));
-    if (!scanLoading) scanLoading = window.PWScan ? Promise.resolve() : loadScript("scan.js");
+    if (!scanLoading) scanLoading = window.PWScan ? Promise.resolve() : loadScript("scan.js?v=" + ((window.PW && window.PW.build) || ""));
     scanLoading.then(function () { if (cur === "scan") window.PWScan.mount(main); })
       ["catch"](function (e) { scanLoading = null; main.textContent = ""; main.appendChild(el("p", { style:"padding:40px", text:e.message || String(e) })); });
   }

@@ -3353,6 +3353,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   function history_push(url) { try { window.history.pushState(null, "", url); } catch (e) {} }
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
+  // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
+  var BUILD = "20261208-1940";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3360,7 +3362,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     document.body.classList.add("in-editor");
     go(pathFor("studio", tab), push);
     if (!studioLoading) studioLoading = new Promise(function (ok, bad) {
-      var sc = document.createElement("script"); sc.src = "studio.js"; sc.onload = ok;
+      var sc = document.createElement("script"); sc.src = "studio.js?v=" + BUILD; sc.onload = ok;
       sc.onerror = function () { bad(new Error("The Create tools did not load. Check your connection and try again.")); };
       document.head.appendChild(sc);
     });
@@ -3376,7 +3378,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     document.body.classList.add("in-editor");
     go(pathFor("tool", name), push);
     if (!toolsLoading) toolsLoading = new Promise(function (ok, bad) {
-      var sc = document.createElement("script"); sc.src = "tools.js"; sc.onload = ok;
+      var sc = document.createElement("script"); sc.src = "tools.js?v=" + BUILD; sc.onload = ok;
       sc.onerror = function () { bad(new Error("The converter did not load. Check your connection and try again.")); };
       document.head.appendChild(sc);
     });
@@ -3395,6 +3397,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     processImage:function (src, opts) { return processImage(src, opts); },
     readFile:function (f) { return readFile(f); },
     home:function () { showLanding(); },
+    build:BUILD,
     say:function (m, bad) { say(m, bad); }
   };
   function showEditor() {
