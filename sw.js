@@ -3,7 +3,7 @@
    Site files (scripts, fonts, icons): served from cache and refreshed in the background.
    Text-recognition engine from jsDelivr: cached after first use so scanned-page editing works offline.
    Documents are never fetched or cached: they are opened from the user's disk. */
-var VERSION = "pw-v2";
+var VERSION = "pw-v3";
 var CORE = [
   "./", "index.html", "privacy.html", "terms.html", "about.html", "manifest.webmanifest",
   "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/pdf-lib.min.js",
@@ -11,7 +11,7 @@ var CORE = [
   "fonts/instrument-sans-latin-500-normal.woff2", "fonts/instrument-sans-latin-600-normal.woff2",
   "fonts/instrument-sans-latin-700-normal.woff2", "fonts/dancing-script-latin-600-normal.woff2",
   "icons/icon.svg", "icons/icon-192.png",
-  "studio.js", "vendor/fontkit.min.js", "vendor/qrcode.js",
+  "studio.js", "tools.js", "vendor/fontkit.min.js", "vendor/qrcode.js", "vendor/jszip.min.js", "vendor/docx-preview.min.js",
   "vendor/fonts/NotoSans-400Regular.ttf", "vendor/fonts/NotoSans-700Bold.ttf"
 ];
 

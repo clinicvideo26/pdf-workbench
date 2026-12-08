@@ -358,6 +358,35 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   .st-actions .st-btn{flex:1;justify-content:center}
 }
 
+
+/* ---- converters ---- */
+#toolview{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
+#toolview[hidden]{display:none}
+.tv-main{flex:1;overflow:auto;display:flex;gap:28px;justify-content:center;align-items:flex-start;padding:34px 20px 60px;flex-wrap:wrap}
+.tv-card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px;width:min(520px,100%);box-shadow:var(--shadow)}
+.tv-card h1{font:800 30px var(--font-display);letter-spacing:-.025em;margin:0 0 6px}
+.tv-lede{color:var(--ink-soft);margin:0 0 20px;font-size:15.5px;line-height:1.5}
+.tv-drop{max-width:none;margin-bottom:16px}
+.tv-levels{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 16px}
+.tv-level{text-align:left;border:1.5px solid var(--line);border-radius:12px;background:var(--panel);padding:11px 12px;cursor:pointer;font:inherit;color:var(--ink)}
+.tv-level b{display:block;font:700 15px var(--font-ui);margin-bottom:3px}
+.tv-level span{font-size:12.5px;color:var(--ink-soft);line-height:1.4}
+.tv-level.on{border-color:var(--accent);background:var(--accent-wash)}
+.tv-go{width:100%;justify-content:center;padding:13px;font-size:16px;margin-top:6px}
+.tv-go:disabled{opacity:.5;cursor:not-allowed;filter:none}
+.tv-bar{height:6px;background:var(--line-soft);border-radius:4px;overflow:hidden;margin:14px 0 6px}
+.tv-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.tv-result{margin-top:10px}
+.tv-stat{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:6px 0 10px}
+.tv-stat b{font:800 32px var(--font-display);color:var(--accent);letter-spacing:-.02em}
+.tv-stat span{color:var(--ink-soft);font-size:15px}
+.tv-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.tv-preview{display:flex;flex-direction:column;gap:14px;align-items:center;width:min(540px,100%)}
+.tv-preview:empty{display:none}
+.tv-preview canvas{background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);max-width:100%;height:auto}
+.tv-more{color:var(--ink-soft);font-size:14px;margin:0}
+@media (max-width:640px){.tv-main{padding:18px 12px 40px}.tv-card{padding:20px}.tv-levels{grid-template-columns:1fr}}
+
 /* ---- landing ---- */
 #landing{min-height:100vh;display:flex;flex-direction:column;background:var(--bg)}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px;width:100%}
@@ -578,6 +607,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <button class="tool" type="button" data-intent="create-invoice"><span class="ti"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span><b>Invoice &amp; quotation</b><span>GST invoices, quotations and proformas with your logo, bank details and stamp.</span></button>
       <button class="tool" type="button" data-intent="create-letterhead"><span class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16"/><circle cx="8" cy="5.5" r="1"/><path d="M8 12h8M8 15h8M8 18h5"/></svg></span><b>Letterhead</b><span>Pick a design or upload yours. Your logo and address fill in automatically.</span></button>
       <button class="tool" type="button" data-intent="create-letter"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></span><b>Letter on letterhead</b><span>Type a letter and get a signed, stamped PDF on your letterhead.</span></button>
+      <button class="tool" type="button" data-intent="tool-compress"><span class="ti"><svg viewBox="0 0 24 24"><path d="M8 3h8M8 21h8"/><path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3"/><path d="M5 12h14"/></svg></span><b>Compress PDF</b><span>Shrink scans and photo-heavy PDFs for email and upload limits.</span></button>
+      <button class="tool" type="button" data-intent="tool-word-to-pdf"><span class="ti"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M8.5 11l1.2 5 1.3-4 1.3 4 1.2-5"/></svg></span><b>Word to PDF</b><span>Turn a .docx into a PDF with real, selectable text.</span></button>
+      <button class="tool" type="button" data-intent="tool-pdf-to-word"><span class="ti"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 15h6M9 18h4"/></svg></span><b>PDF to Word</b><span>Get an editable Word file back from a PDF.</span></button>
       <button class="tool" type="button" data-intent="edit"><span class="ti"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span><b>Edit PDF text</b><span>Click a line and retype it. The original font and size are kept.</span></button>
       <button class="tool" type="button" data-intent="sign"><span class="ti"><svg viewBox="0 0 24 24"><path d="M3 17c3-4 5-9 7-9s-1 9 2 9 3-5 5-5 1 4 4 4"/><path d="M3 21h18"/></svg></span><b>Sign PDF</b><span>Draw, type or upload your signature. The paper background is removed.</span></button>
       <button class="tool" type="button" data-intent="stamp"><span class="ti"><svg viewBox="0 0 24 24"><path d="M9 3h6v5l-1.5 3h-3L9 8z"/><path d="M4 14h16v4H4z"/><path d="M6 21h12"/></svg></span><b>Add a stamp</b><span>Approved, Paid, Received, or your own company seal.</span></button>
@@ -637,7 +669,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <div class="wrap">
       <div class="cols">
         <div><button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button><p style="margin:12px 0 0;max-width:28em">A private PDF editor that runs in your browser.</p></div>
-        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="create-invoice">Invoice &amp; quotation</button><button class="linkbtn" type="button" data-intent="create-letterhead">Letterhead</button><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
+        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="create-invoice">Invoice &amp; quotation</button><button class="linkbtn" type="button" data-intent="tool-compress">Compress PDF</button><button class="linkbtn" type="button" data-intent="tool-word-to-pdf">Word to PDF</button><button class="linkbtn" type="button" data-intent="tool-pdf-to-word">PDF to Word</button><button class="linkbtn" type="button" data-intent="create-letterhead">Letterhead</button><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
         <div><h4>Help</h4><a href="#how">How it works</a><a href="#faq">Questions</a><a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">Report a problem</a></div>
         <div><h4>Legal</h4><a href="about.html">About</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
       </div>
@@ -648,6 +680,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
 <!-- ================= CREATE (letterheads, invoices) — built by studio.js ================= -->
 <div id="studio" hidden></div>
+
+<!-- ================= CONVERTERS (compress, Word) — built by tools.js ================= -->
+<div id="toolview" hidden></div>
 
 <!-- ================= EDITOR ================= -->
 <div id="app" hidden>
@@ -3265,7 +3300,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
-    $("landing").hidden = true; $("app").hidden = true; $("studio").hidden = false;
+    $("landing").hidden = true; $("app").hidden = true; $("toolview").hidden = true; $("studio").hidden = false;
     document.body.classList.add("in-editor");
     if (push !== false && location.hash !== "#create") history_push("#create");
     if (!studioLoading) studioLoading = new Promise(function (ok, bad) {
@@ -3278,9 +3313,27 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       $("studio").innerHTML = '<p style="padding:40px;font-size:16px">' + esc(e.message) + '</p>';
     });
   }
+  var TOOL_HASH = { compress:"#compress", "pdf-to-word":"#pdf-to-word", "word-to-pdf":"#word-to-pdf" };
+  var toolsLoading = null;
+  function showTool(name, push) {
+    closeMenus();
+    $("landing").hidden = true; $("app").hidden = true; $("studio").hidden = true; $("toolview").hidden = false;
+    document.body.classList.add("in-editor");
+    if (push !== false && location.hash !== TOOL_HASH[name]) history_push(TOOL_HASH[name]);
+    if (!toolsLoading) toolsLoading = new Promise(function (ok, bad) {
+      var sc = document.createElement("script"); sc.src = "tools.js"; sc.onload = ok;
+      sc.onerror = function () { bad(new Error("The converter did not load. Check your connection and try again.")); };
+      document.head.appendChild(sc);
+    });
+    toolsLoading.then(function () { window.PWTools.open(name); })["catch"](function (e) {
+      toolsLoading = null; $("toolview").innerHTML = '<p style="padding:40px;font-size:16px">' + esc(e.message) + '</p>';
+    });
+  }
+  function hashTool() { for (var k in TOOL_HASH) if (TOOL_HASH[k] === location.hash) return k; return null; }
   window.PW = {
+    goTool:function (name) { showTool(name); },
     openBytes:function (bytes, name) {
-      $("studio").hidden = true;
+      $("studio").hidden = true; $("toolview").hidden = true;
       return openFile(new File([bytes], name || "document.pdf", { type:"application/pdf" }));
     },
     processImage:function (src, opts) { return processImage(src, opts); },
@@ -3289,22 +3342,23 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     say:function (m, bad) { say(m, bad); }
   };
   function showEditor() {
-    $("studio").hidden = true;
+    $("studio").hidden = true; $("toolview").hidden = true;
     $("landing").hidden = true; $("app").hidden = false;
     document.body.classList.add("in-editor");
     if (location.hash !== "#edit") history_push("#edit");
   }
   function showLanding() {
     closeMenus();
-    $("app").hidden = true; $("studio").hidden = true; $("landing").hidden = false;
+    $("app").hidden = true; $("studio").hidden = true; $("toolview").hidden = true; $("landing").hidden = false;
     document.body.classList.remove("in-editor");
-    if (location.hash === "#edit" || location.hash === "#create") history_push(location.pathname + location.search);
+    if (location.hash === "#edit" || location.hash === "#create" || hashTool()) history_push(location.pathname + location.search);
     window.scrollTo(0, 0);
   }
   function history_push(url) { try { window.history.pushState(null, "", url); } catch (e) {} }
   window.addEventListener("popstate", function () {
     if (location.hash === "#create") { showStudio(null, false); return; }
-    $("studio").hidden = true;
+    if (hashTool()) { showTool(hashTool(), false); return; }
+    $("studio").hidden = true; $("toolview").hidden = true;
     if (location.hash === "#edit" && pdfDoc) { $("landing").hidden = true; $("app").hidden = false; document.body.classList.add("in-editor"); }
     else if (location.hash !== "#edit") { $("app").hidden = true; $("landing").hidden = false; document.body.classList.remove("in-editor"); }
   });
@@ -3372,6 +3426,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       var it = b.getAttribute("data-intent");
       if (it === "pics") { openPicDialog("new"); return; }
       if (/^create-/.test(it)) { showStudio(it.slice(7)); return; }
+      if (/^tool-/.test(it)) { showTool(it.slice(5)); return; }
       pendingIntent = it === "edit" ? null : it;
       $("fileOpen").click();
     });
@@ -3478,6 +3533,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   // Start on the landing page; the editor opens when a file is chosen.
   if (location.hash === "#edit") history_push(location.pathname + location.search);
   if (location.hash === "#create") showStudio(null, false);
+  else if (hashTool()) showTool(hashTool(), false);
   if (!pdfjsLib || !PDFLib) {
     say("The PDF engine did not load. Check your connection and reload.", true);
     alertBad("The PDF engine did not load. Check your connection and reload.");

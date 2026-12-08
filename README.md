@@ -30,6 +30,12 @@ Live: https://pdf-workbench.onrender.com
 - **Invoices, quotations, proforma invoices**: automatic numbering per financial year (INV/2026-27/001), saved clients, HSN/SAC, GST rates 0–40%, CGST + SGST or IGST from the supplier state and place of supply, discount, round off, amount in words (lakh/crore), bank details, UPI QR code for the total, signature and stamp, three table layouts, multi-page with repeated headers. Download, or open in the editor for further changes.
 - Note: businesses that must issue GST e-invoices (IRN and QR from the Invoice Registration Portal) need their accounting software for that; this tool doesn't connect to the portal.
 
+## Converters (in the browser, nothing uploaded)
+
+- **Compress PDF**: re-encodes photos and scans inside the PDF (Light / Recommended / Strong) while text stays text; "Maximum" turns each page into a compact image. Shows the size saving and keeps the original if it can't be made smaller.
+- **Word to PDF**: lays out the .docx with docx-preview using the fonts that get embedded (Noto Sans / Noto Serif), then draws every word, list number, image, table border and shading as real PDF content. Headers and footers repeat on every page. Old .doc files must be saved as .docx first.
+- **PDF to Word**: rebuilds paragraphs, font sizes, bold and italic, alignment, indents, tab-aligned columns, pictures, page size and margins, and repeated headers/footers into a .docx. Complex tables come out as text; scanned pages are added as pictures.
+
 ## Files
 
 | Path | What it is |
@@ -40,6 +46,8 @@ Live: https://pdf-workbench.onrender.com
 | `icons/`, `manifest.webmanifest` | App icons, social preview image, install manifest |
 | `studio.js` | Create section: profile, letterheads, letters, invoices (loaded on first use) |
 | `vendor/fontkit.min.js`, `vendor/fonts/`, `vendor/qrcode.js` | Unicode font (₹) embedding and UPI QR codes for generated documents |
+| `tools.js` | Compress PDF, Word to PDF, PDF to Word (loaded on first use) |
+| `vendor/jszip.min.js`, `vendor/docx-preview.min.js` | Reading and writing .docx files |
 | `sw.js` | Service worker: offline support, network-first for pages |
 | `privacy.html`, `terms.html`, `about.html` | Legal and about pages |
 | `robots.txt`, `sitemap.xml` | Search engines |
