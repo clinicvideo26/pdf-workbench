@@ -238,6 +238,7 @@
       var acc = 0; for (var hv = 0; hv < 256; hv++) { acc += hist[hv]; if (acc > tot * 0.6) { paperLevel = hv; break; } }
     }
     var bm = kind !== "color" ? borderMask(cv) : null, bw0 = bm ? bm.w : 0;
+    var es = kind !== "color" ? edgeStrips(cv) : null;
     var blurD = null;
     if (kind === "doc") {
       var bc = document.createElement("canvas"); bc.width = w; bc.height = h;
@@ -245,6 +246,7 @@
       blurD = bcg.getImageData(0, 0, w, h).data;
     }
     for (var i = 0; i < d.length; i += 4) {
+      if (es) { var pe = i >> 2; if (es.m[(((pe / w) | 0) * es.sy | 0) * es.w + (((pe % w) * es.sx) | 0)]) { d[i] = d[i + 1] = d[i + 2] = 255; continue; } }
       if (bm) {
         var pp = i >> 2, mi = (((pp / w) | 0) * bm.sy | 0) * bw0 + (((pp % w) * bm.sx) | 0);
         if (bm.m[mi]) {   // dark area at the edge: clean it against its own brightness, so it turns white but text in it stays
@@ -385,6 +387,46 @@
     if (!holes.length) return;
     var G = cv.getContext("2d"); G.fillStyle = "#fff";
     holes.forEach(function (hh) { G.beginPath(); G.arc(hh[0], hh[1], hh[2] * 0.75 + 3, 0, Math.PI * 2); G.fill(); });
+  }
+  // grey bands along the photo's edges (table, the next sheet, the paper's own edge in shadow):
+  // walk in from each edge, band by band, while the strip is clearly darker than the paper and colourless
+  function edgeStrips(cv) {
+    var k = Math.min(1, 360 / Math.max(cv.width, cv.height)), w = Math.max(8, Math.round(cv.width * k)), h = Math.max(8, Math.round(cv.height * k));
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.drawImage(cv, 0, 0, w, h);
+    var d = g.getImageData(0, 0, w, h).data, n = w * h, L = new Uint8Array(n), S = new Uint8Array(n), hist = new Uint32Array(256), i;
+    for (i = 0; i < n; i++) {
+      var r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2];
+      L[i] = (r * 0.3 + gg * 0.59 + b * 0.11) | 0; S[i] = Math.max(r, gg, b) - Math.min(r, gg, b); hist[L[i]]++;
+    }
+    var acc = 0, paper = 255; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.35) { paper = i; break; } }
+    var lim = paper * 0.84, m = new Uint8Array(n), B = 24;
+    function seg(vals) { vals.sort(function (a, b) { return a - b; }); return vals[(vals.length * 0.6) | 0]; }
+    function stripLine(get, len, depth, set) {        // from the edge inward, stop at the first paper-like line
+      for (var t = 0; t < depth; t++) {
+        var vs = [], sat = 0; for (var u = 0; u < len.n; u++) { var p = get(t, u); vs.push(L[p]); sat += S[p]; }
+        if (seg(vs) >= lim || sat / len.n > 22) break;
+        for (u = 0; u < len.n; u++) set(get(t, u));
+      }
+    }
+    var mark = function (p) { m[p] = 1; };
+    for (var bi = 0; bi < B; bi++) {
+      var y0 = Math.floor(h * bi / B), y1 = Math.floor(h * (bi + 1) / B), x0 = Math.floor(w * bi / B), x1 = Math.floor(w * (bi + 1) / B);
+      var rows = { n:Math.max(1, y1 - y0) }, cols = { n:Math.max(1, x1 - x0) };
+      stripLine(function (t, u) { return (y0 + u) * w + t; }, rows, Math.round(w * 0.14), mark);              // left
+      stripLine(function (t, u) { return (y0 + u) * w + (w - 1 - t); }, rows, Math.round(w * 0.14), mark);    // right
+      stripLine(function (t, u) { return t * w + x0 + u; }, cols, Math.round(h * 0.09), mark);                // top
+      stripLine(function (t, u) { return (h - 1 - t) * w + x0 + u; }, cols, Math.round(h * 0.09), mark);      // bottom
+    }
+    var cnt = 0; for (i = 0; i < n; i++) cnt += m[i];
+    if (!cnt) return null;
+    // widen by a pixel so the soft inner edge of the band goes too
+    var m2 = new Uint8Array(n);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var on = 0; for (var yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1) && !on; yy++) for (var xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) if (m[yy * w + xx]) { on = 1; break; }
+      m2[y * w + x] = on;
+    }
+    return { w:w, h:h, m:m2, sx:w / cv.width, sy:h / cv.height };
   }
   function curve(v) { v = (v - 18) * 1.12; return v > 238 ? 255 : v < 0 ? 0 : v; }
 
