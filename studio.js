@@ -1090,6 +1090,8 @@
       tabs.appendChild(el("button", { type:"button", "class":"st-tab", "data-tab":t[0], html:t[1], onclick:function () { open(t[0]); } }));
     });
     root.appendChild(el("header", { "class":"st-bar" }, [
+      el("button", { "class":"home-btn", type:"button", title:"Back to the home page", "aria-label":"Back to the home page",
+        html:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Home</span>', onclick:function () { window.PW.home(); } }),
       el("button", { "class":"brand", type:"button", html:mark + '<span class="name">PDF Workbench</span>', onclick:function () { window.PW.home(); } }),
       tabs, el("div", { "class":"sp" }),
       el("button", { "class":"st-btn small st-editpdf", type:"button", text:"Edit a PDF", onclick:function () { window.PW.home(); setTimeout(function () { var b = document.getElementById("btnUpload"); if (b) b.click(); }, 50); } })

@@ -360,6 +360,13 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 }
 
 
+
+.home-btn{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  border-radius:999px;padding:6px 13px 6px 8px;font:600 14px var(--font-ui);cursor:pointer;line-height:1}
+.home-btn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.home-btn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-wash)}
+@media (max-width:640px){.home-btn{padding:6px 8px}.home-btn span{display:none}}
+
 /* ---- converters ---- */
 #toolview{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
 #toolview[hidden]{display:none}
@@ -688,6 +695,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 <!-- ================= EDITOR ================= -->
 <div id="app" hidden>
 <div class="bar">
+  <button class="home-btn" type="button" data-home title="Back to the home page" aria-label="Back to the home page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Home</span></button>
   <button class="brand" type="button" data-home title="Back to start"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench <span id="docname">· sample document</span></button>
   <div class="sp"></div>
   <button class="btn" id="btnOpen">Open another</button>

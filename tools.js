@@ -1125,6 +1125,8 @@
       tabs.appendChild(el("button", { type:"button", "class":"st-tab", "data-tool":k, text:TOOLS[k].title, onclick:function () { window.PW.goTool(k); } }));
     });
     root.appendChild(el("header", { "class":"st-bar" }, [
+      el("button", { "class":"home-btn", type:"button", title:"Back to the home page", "aria-label":"Back to the home page",
+        html:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>Home</span>', onclick:function () { window.PW.home(); } }),
       el("button", { "class":"brand", type:"button", html:mark + '<span class="name">PDF Workbench</span>', onclick:function () { window.PW.home(); } }),
       tabs, el("div", { "class":"sp" })
     ]));
