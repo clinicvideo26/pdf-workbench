@@ -122,7 +122,16 @@
     bankName:"", bankAcName:"", bankAc:"", bankIfsc:"", bankBranch:"", upi:"", custom:null, customTop:140, customBottom:80,
     allPages:true, logoScale:100, logoDX:0, logoDY:0, logoBox:true, hideName:false, nameDX:0, nameDY:0
   };
-  var profile = Object.assign({}, DEFAULT_PROFILE, store.get("pw.profile", {}));
+  // business profiles: one per GSTIN / company the person bills from. "main" keeps the original storage key.
+  function pkey(id) { return !id || id === "main" ? "pw.profile" : "pw.profile." + id; }
+  function localProfiles() {
+    var pr = store.get("pw.profiles", null);
+    if (!pr || !Array.isArray(pr.list) || !pr.list.length) pr = { list:[{ id:"main" }], active:"main" };
+    if (!pr.list.some(function (x) { return x.id === pr.active; })) pr.active = pr.list[0].id;
+    return pr;
+  }
+  var profiles = localProfiles(), cloudProfiles = null;
+  var profile = Object.assign({}, DEFAULT_PROFILE, store.get(pkey(profiles.active), {}));
   var letter = Object.assign({ date:today(), ref:"", to:"", subject:"", body:"", closing:"Yours sincerely,", sign:true, stamp:false },
                              store.get("pw.letter", {}));
   var clients = store.get("pw.clients", []);
@@ -132,9 +141,18 @@
   var applySrc = null;   // PDF chosen for "Add letterhead to a PDF"
   var products = [], busy = false;
 
+  // short code that keeps each profile's numbers apart, e.g. INV/AP/2026-27/001
+  function pcode() {
+    var c = String(profile.code || "").toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 8);
+    if (c) return c;
+    if (profiles.active === "main") return "";
+    var i = 0; profiles.list.forEach(function (x, j) { if (x.id === profiles.active) i = j; });
+    return "B" + (i + 1);
+  }
+  function numPrefix(type, date) { var c = pcode(); return DOC_TYPES[type].prefix + (c ? "/" + c : "") + "/" + fy(date) + "/"; }
+  function counterKey(type, date) { return type + (profiles.active !== "main" ? ":" + profiles.active : "") + ":" + fy(date); }
   function nextNumber(type, date) {
-    var t = DOC_TYPES[type], key = type + ":" + fy(date);
-    return t.prefix + "/" + fy(date) + "/" + String((counters[key] || 0) + 1).padStart(3, "0");
+    return numPrefix(type, date) + String((counters[counterKey(type, date)] || 0) + 1).padStart(3, "0");
   }
   function newInvoice(type) {
     var d = today();
@@ -143,7 +161,7 @@
       items:[{ desc:"", hsn:"", qty:1, unit:"Nos", rate:0, gst:18 }], discount:0,
       notes:"", terms:DOC_TYPES[type].terms, format:"modern", showBank:true, showUpi:false, showSign:true, showStamp:true, ref:"" };
   }
-  function saveProfile() { if (cloud()) { saveCloudProfile(); return; } store.set("pw.profile", profile); }
+  function saveProfile() { if (cloud()) { saveCloudProfile(); return; } store.set(pkey(profiles.active), profile); }
   function saveInv() { store.set("pw.invoice", inv); }
   function saveLetter() { store.set("pw.letter", letter); }
 
@@ -816,7 +834,7 @@
       if (tab === "invoice") setTimeout(function () { open("invoice"); }, 0);
       return;
     }
-    var key = inv.type + ":" + fy(inv.date), m = /(\d+)\s*$/.exec(inv.number || "");
+    var key = counterKey(inv.type, inv.date), m = /(\d+)\s*$/.exec(inv.number || "");
     if (m) counters[key] = Math.max(counters[key] || 0, parseInt(m[1], 10));
     store.set("pw.counters", counters);
     var cl = inv.client;
@@ -852,20 +870,34 @@
     if (cid === cloudCid) return;
     cloudCid = cid;
     if (!cid) {      // signed out: back to what this browser has saved
-      profile = Object.assign({}, DEFAULT_PROFILE, store.get("pw.profile", {}));
+      cloudProfiles = null; profiles = localProfiles();
+      profile = Object.assign({}, DEFAULT_PROFILE, store.get(pkey(profiles.active), {}));
       clients = store.get("pw.clients", []); products = [];
       inv.verifyUrl = null; inv.autoNumber = true; inv.number = nextNumber(inv.type, inv.date);
       if (built) open(tab === "docs" || tab === "team" ? "invoice" : tab);
       return;
     }
     var C = window.PWCloud;
-    C.loadProfile().then(function (p) {
+    C.loadProfiles().then(function (r) {
       if (cloudCid !== cid) return;
-      if (p) profile = Object.assign({}, DEFAULT_PROFILE, p);
-      else if (C.can("admin") && (profile.name || profile.logo || profile.bankAc)) {
-        // first sign-in for this company: carry this browser's company details online
-        C.saveProfile(profile).then(function (ok) { if (ok) C.toast("Your company details are now saved online for the team."); })["catch"](function (e) { C.toast(C.friendly(e), true); });
-      } else profile = Object.assign({}, DEFAULT_PROFILE, { name:S.company.name, gstin:S.company.gstin || "" });
+      if (r.list.length) {
+        cloudProfiles = r.data;
+        var want = store.get("pw.profileActive." + cid, null);
+        profiles = { list:r.list, active:r.data[want] ? want : r.list[0].id };
+        profile = Object.assign({}, DEFAULT_PROFILE, r.data[profiles.active]);
+      } else if (C.can("admin") && (profile.name || profile.logo || profile.bankAc)) {
+        // first sign-in for this company: carry this browser's business profiles online
+        var loc = localProfiles(), up = {};
+        loc.list.forEach(function (x) { up[x.id] = Object.assign({}, DEFAULT_PROFILE, store.get(pkey(x.id), {})); });
+        cloudProfiles = up; profiles = { list:loc.list.map(function (x) { return { id:x.id }; }), active:loc.active };
+        profile = Object.assign({}, DEFAULT_PROFILE, up[profiles.active]);
+        loc.list.reduce(function (pr, x) { return pr.then(function () { return C.saveProfile(up[x.id], x.id); }); }, Promise.resolve())
+          .then(function () { return profiles.list.length > 1 ? C.saveProfileIndex(profiles.list) : null; })
+          .then(function () { C.toast("Your company details are now saved online for the team."); })["catch"](function (e) { C.toast(C.friendly(e), true); });
+      } else {
+        cloudProfiles = {}; profiles = { list:[{ id:"main" }], active:"main" };
+        profile = Object.assign({}, DEFAULT_PROFILE, { name:S.company.name, gstin:S.company.gstin || "" });
+      }
       return Promise.all([C.listCustomers(), C.listProducts()]).then(function (r) {
         if (cloudCid !== cid) return;
         clients = r[0]; products = r[1];
@@ -877,12 +909,15 @@
   function saveCloudProfile() {
     var C = cloud(); if (!C || !C.can("admin")) return;
     clearTimeout(cloudSave);
+    if (cloudProfiles) cloudProfiles[profiles.active] = profile;
+    var id = profiles.active, snap = profile;
     cloudSave = setTimeout(function () {
-      C.saveProfile(profile)["catch"](function (e) { C.toast(C.friendly(e), true); });
+      cloudSave = null;
+      C.saveProfile(snap, id)["catch"](function (e) { C.toast(C.friendly(e), true); });
     }, 1200);
   }
-  function series() { return inv.type + "_" + fy(inv.date); }
-  function cloudNumber(seq) { return DOC_TYPES[inv.type].prefix + "/" + fy(inv.date) + "/" + String(seq).padStart(3, "0"); }
+  function series() { return inv.type + (profiles.active !== "main" ? "_" + profiles.active : "") + "_" + fy(inv.date); }
+  function cloudNumber(seq) { return numPrefix(inv.type, inv.date) + String(seq).padStart(3, "0"); }
   function peekCloudNumber(input) {
     var C = cloud(); if (!C) return;
     var key = series();
@@ -899,6 +934,7 @@
     var c = calc(), r2 = function (n) { return Math.round(n * 100) / 100; };
     var ac = String(profile.bankAc || "");
     status("Saving to " + C.state().company.name + "…");
+    inv.profileId = profiles.active;
     return C.issue({
       series:series(), makeNumber:cloudNumber, inv:inv,
       summary:{ total:r2(c.total), taxable:r2(c.sub - c.disc), tax:r2(c.taxTotal), buyer:inv.client.name || "", buyerGstin:inv.client.gstin || "",
@@ -911,17 +947,18 @@
     }).then(function (bytes) { lastBytes = bytes; return renderPreview(bytes, $("stPages"), previewWidth()); });
   }
   function redownload(row) {
-    var C = cloud(), keep = inv;
+    var C = cloud(), keep = inv, keepP = profile, pid = row.data && row.data.profileId;
+    if (pid && cloudProfiles && cloudProfiles[pid] && pid !== profiles.active) profile = Object.assign({}, DEFAULT_PROFILE, cloudProfiles[pid]);
     inv = Object.assign({}, row.data, { number:row.number, verifyUrl:C.verifyUrl(row.verifyId), cancelled:row.status === "cancelled" });
     var name = (DOC_TYPES[row.type] ? DOC_TYPES[row.type].title.toLowerCase().replace(/ /g, "-") : "document") + "-" + row.number.replace(/[^\w-]+/g, "-") + (row.status === "cancelled" ? "-cancelled" : "") + ".pdf";
     loadLibs().then(buildInvoice).then(function (bytes) {
-      inv = keep;
+      inv = keep; profile = keepP;
       var url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
       var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
       C.log("doc.download", { number:row.number });
       C.toast("Downloaded " + name);
-    }, function (e) { inv = keep; C.toast("Could not build that document: " + (e.message || e), true); });
+    }, function (e) { inv = keep; profile = keepP; C.toast("Could not build that document: " + (e.message || e), true); });
   }
   function convertToInvoice(row) {
     var d = row.data || {};
@@ -939,6 +976,66 @@
     if (which === "team") C.renderTeam(body);
     else C.renderDocs(body, { redownload:redownload, convert:convertToInvoice });
     return box;
+  }
+
+  // ---------------- business profiles (several GSTINs or companies) ----------------
+  function profileData(id) {
+    if (id === profiles.active) return profile;
+    if (cloud()) return (cloudProfiles && cloudProfiles[id]) || {};
+    return store.get(pkey(id), {});
+  }
+  function profileLabel(id, i) {
+    var d = profileData(id) || {};
+    return (d.name || "Profile " + (i + 1)) + (d.gstin ? " · " + d.gstin : d.code ? " · " + d.code : "");
+  }
+  function flushProfile() {
+    if (profiles.active === "__gone") return;
+    var C = cloud();
+    if (C && cloudSave) { clearTimeout(cloudSave); cloudSave = null; if (C.can("admin")) C.saveProfile(profile, profiles.active)["catch"](function (e) { C.toast(C.friendly(e), true); }); }
+    else if (!C) store.set(pkey(profiles.active), profile);
+  }
+  function switchProfile(id) {
+    if (id === profiles.active) return;
+    flushProfile();
+    var C = cloud();
+    if (C) { cloudProfiles[profiles.active] = profile; profile = Object.assign({}, DEFAULT_PROFILE, cloudProfiles[id] || {}); store.set("pw.profileActive." + C.state().cid, id); }
+    else profile = Object.assign({}, DEFAULT_PROFILE, store.get(pkey(id), {}));
+    profiles.active = id;
+    if (!C) store.set("pw.profiles", profiles);
+    if (!inv.verifyUrl) { inv.autoNumber = true; inv.number = nextNumber(inv.type, inv.date); saveInv(); }
+    open(tab);
+  }
+  function addProfile() {
+    var C = cloud();
+    if (C && !C.can("admin")) { status("Only the owner or an admin can add a business profile.", true); return; }
+    flushProfile();
+    var id = "p" + Date.now().toString(36), np = Object.assign({}, DEFAULT_PROFILE, { design:profile.design, color:profile.color, name:"New business profile" });
+    if (C) {
+      var list = profiles.list.concat([{ id:id }]);
+      C.saveProfile(np, id).then(function () { return C.saveProfileIndex(list, "profile.list", { added:np.name }); }).then(function () {
+        cloudProfiles[id] = np; profiles.list = list; switchProfile(id); open("profile");
+        C.toast("New business profile added. Fill in its name, GSTIN, address and logo.");
+      })["catch"](function (e) { C.toast(C.friendly(e), true); });
+      return;
+    }
+    store.set(pkey(id), np); profiles.list.push({ id:id }); store.set("pw.profiles", profiles);
+    switchProfile(id); open("profile");
+    status("New business profile added. Fill in its name, GSTIN, address and logo.");
+  }
+  function removeProfile() {
+    var id = profiles.active; if (id === "main") return;
+    if (!window.confirm("Remove the business profile \"" + (profile.name || "this profile") + "\" from the list? Documents already issued from it are kept.")) return;
+    var C = cloud(), list = profiles.list.filter(function (x) { return x.id !== id; });
+    var done = function () { profiles.list = list; var next = list[0].id; profiles.active = "__gone"; switchProfile(next); };
+    if (C) { C.saveProfileIndex(list, "profile.list", { removed:profile.name || id }).then(function () { delete cloudProfiles[id]; done(); })["catch"](function (e) { C.toast(C.friendly(e), true); }); return; }
+    try { localStorage.removeItem(pkey(id)); } catch (e) {}
+    profiles.list = list; store.set("pw.profiles", profiles); done();
+  }
+  function profilePicker(label) {
+    var sel = el("select", { "aria-label":label });
+    profiles.list.forEach(function (x, i) { sel.appendChild(el("option", { value:x.id, text:profileLabel(x.id, i), selected:x.id === profiles.active })); });
+    sel.addEventListener("change", function () { switchProfile(sel.value); });
+    return sel;
   }
 
   // ---------------- UI ----------------
@@ -965,7 +1062,12 @@
     c.addEventListener("change", function () { obj[key] = c.checked; if (after) after(); });
     return el("label", { "class":"st-check" }, [c, label]);
   }
-  function onProfile() { saveProfile(); refresh(); }
+  function onProfile() {
+    saveProfile(); refresh();
+    Array.prototype.forEach.call(document.querySelectorAll('#stForm select[aria-label="Business profile"] option, #stForm select[aria-label="Bill from"] option'), function (o) {
+      profiles.list.forEach(function (x, i) { if (x.id === o.value) o.textContent = profileLabel(x.id, i); });
+    });
+  }
 
   function imageField(key, title, help, removeDefault) {
     var box = el("div", { "class":"thumbbox" }), fileIn = el("input", { type:"file", accept:"image/png,image/jpeg", hidden:true });
@@ -1019,8 +1121,16 @@
     f.appendChild(el("p", { "class":"lede", text:C ? "Fill this in once. Saved online for " + C.state().company.name + " and shared with your team. Changes to bank or UPI details are recorded in the activity log." : "Fill this in once. Your letterheads, letters, invoices and quotations pick it up automatically. It's saved only in this browser." }));
     if (C && !C.can("admin")) {
       f.appendChild(el("p", { "class":"st-hint", text:"Only the owner or an admin can change company details. You can see them here." }));
-      setTimeout(function () { Array.prototype.forEach.call(f.querySelectorAll("input,select,textarea,button"), function (x) { x.disabled = true; }); }, 0);
+      setTimeout(function () { Array.prototype.forEach.call(f.querySelectorAll("input,select,textarea,button"), function (x) { if (!x.closest(".st-profbar")) x.disabled = true; }); }, 0);
     }
+    var canEdit = !C || C.can("admin");
+    var bar = el("div", { "class":"st-profbar" }, [field("Business profile", profilePicker("Business profile"), "full")]);
+    var acts = el("div", { style:"display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px" });
+    if (canEdit) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"+ Add another business / GSTIN", onclick:addProfile }));
+    if (canEdit && profiles.active !== "main") acts.appendChild(el("button", { "class":"st-btn small danger", type:"button", text:"Remove this profile", onclick:removeProfile }));
+    bar.appendChild(acts);
+    bar.appendChild(el("p", { "class":"st-hint", text:"Have more than one GSTIN or company? Add a profile for each. Every profile has its own name, logo, address, bank details and invoice numbers, and you choose which one to bill from." }));
+    f.appendChild(bar);
     f.appendChild(el("h3", { text:"Company" }));
     f.appendChild(el("div", { "class":"st-grid" }, [
       field("Company name", bindText(profile, "name", { placeholder:"Kaveri Traders Pvt Ltd" }, onProfile), "full"),
@@ -1040,6 +1150,11 @@
         onProfile();
       })),
       field("PAN", bindText(profile, "pan", { maxlength:10, style:"text-transform:uppercase" }, function () { profile.pan = profile.pan.toUpperCase(); onProfile(); })),
+      field("Code in invoice numbers", bindText(profile, "code", { maxlength:8, placeholder:profiles.active === "main" ? "Optional, e.g. AP" : "e.g. TN", style:"text-transform:uppercase" }, function () {
+        profile.code = String(profile.code || "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+        if (!inv.verifyUrl && inv.autoNumber) { inv.number = nextNumber(inv.type, inv.date); saveInv(); }
+        onProfile();
+      })),
       field("CIN (optional)", bindText(profile, "cin", {}, onProfile), "full")
     ]));
     f.appendChild(el("h3", { text:"Logo, signature and stamp" }));
@@ -1128,7 +1243,8 @@
         return window.PW.readFile(f).then(function (u) { return { kind:"image", dataUrl:u }; });
       }).then(function (c) {
         profile.custom = c; profile.design = "custom";
-        if (!store.set("pw.profile", profile)) { profile.custom = null; profile.design = "modern"; return; }
+        if (!cloud() && !store.set(pkey(profiles.active), profile)) { profile.custom = null; profile.design = "modern"; return; }
+        if (cloud()) saveProfile();
         status("Your letterhead is in. Set where the writing area starts and ends below.");
         open("letterhead");
       })["catch"](function (e) { status("Could not read that file: " + (e.message || e), true); });
@@ -1150,6 +1266,7 @@
     var f = el("div");
     f.appendChild(el("h2", { text:"Letterhead" }));
     f.appendChild(el("p", { "class":"lede", text:"Pick a design or upload your own. Your logo, address and colour come from the company profile." }));
+    if (profiles.list.length > 1) f.appendChild(el("div", { style:"margin-bottom:12px" }, [field("Business profile", profilePicker("Business profile"), "full")]));
     if (!profile.name) f.appendChild(el("p", { "class":"st-hint", html:'Tip: add your company details in <b>Company profile</b> first.' }));
     f.appendChild(designPicker());
     f.appendChild(el("h3", { text:"What do you want to make?" }));
@@ -1196,6 +1313,7 @@
     f.appendChild(el("p", { "class":"lede", text:"Fill in the customer and items. GST is split into CGST and SGST, or IGST, from your state and the place of supply." }));
     if (!supplierState()) f.appendChild(el("p", { "class":"st-hint", style:"color:var(--warn);font-weight:600", html:'Your own state isn\'t set, so GST is always shown as CGST + SGST. Add your <b>state</b> (or GSTIN) in <b>Company profile</b> and IGST will be used for other states.' }));
     else if (!profile.name) f.appendChild(el("p", { "class":"st-hint", html:'Add your company name and GSTIN in <b>Company profile</b> so they appear on the document.' }));
+    if (profiles.list.length > 1) f.appendChild(el("div", { style:"margin-bottom:12px" }, [field("Bill from", profilePicker("Bill from"), "full")]));
     var seg = el("div", { "class":"st-seg" });
     Object.keys(DOC_TYPES).forEach(function (k) {
       seg.appendChild(el("button", { type:"button", "class":inv.type === k ? "on" : "", text:{ invoice:"Tax invoice", quotation:"Quotation", proforma:"Proforma" }[k], onclick:function () {

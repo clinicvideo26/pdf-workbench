@@ -250,47 +250,59 @@
   // ---------------- company profile (bank details, logo, signature, stamp) ----------------
   var IMG_KEYS = ["logo", "signature", "stamp", "custom"];
   var SENSITIVE = ["bankName", "bankAcName", "bankAc", "bankIfsc", "bankBranch", "upi", "gstin", "pan", "name"];
-  var lastSaved = null;
-  function loadProfile() {
+  var lastSaved = {};
+  function sid(id) { return !id || id === "main" ? "profile" : "profile__" + id; }
+  function iid(id, k) { return !id || id === "main" ? "img_" + k : "img__" + id + "__" + k; }
+  // all business profiles of the company: { list:[{id,label}], data:{ id: profile } }
+  function loadProfiles() {
     return FB.getDocs(FB.collection(db, "companies", S.cid, "settings")).then(function (q) {
-      var p = null, imgs = {};
-      q.docs.forEach(function (d) {
-        if (d.id === "profile") p = d.data().p || {};
-        else if (d.id.indexOf("img_") === 0) imgs[d.id.slice(4)] = d.data().v || null;
+      var docs = {}, list = null;
+      q.docs.forEach(function (d) { docs[d.id] = d.data(); });
+      if (docs.profiles && Array.isArray(docs.profiles.list)) list = docs.profiles.list;
+      if (!list) list = docs.profile ? [{ id:"main", label:"" }] : [];
+      var data = {};
+      lastSaved = {};
+      list.forEach(function (it) {
+        var d = docs[sid(it.id)]; if (!d) return;
+        var p = Object.assign({}, d.p || {});
+        IMG_KEYS.forEach(function (k) { var im = docs[iid(it.id, k)]; p[k] = im ? im.v || null : null; });
+        data[it.id] = p; lastSaved[it.id] = JSON.parse(JSON.stringify(p));
       });
-      if (!p) return null;
-      IMG_KEYS.forEach(function (k) { p[k] = imgs[k] || null; });
-      lastSaved = JSON.parse(JSON.stringify(p));
-      return p;
+      return { list:list.filter(function (it) { return data[it.id]; }), data:data };
     });
   }
-  function saveProfile(profile) {
+  function loadProfile() { return loadProfiles().then(function (r) { return r.data.main || null; }); }
+  function saveProfileIndex(list, action, detail) {
+    return loggedWrite(action || "profile.list", detail || null, [{ ref:FB.doc(db, "companies", S.cid, "settings", "profiles"), data:{ list:list } }]);
+  }
+  function saveProfile(profile, id) {
+    id = id || "main";
     if (!S.cid || RANK[S.role] < 3) return Promise.resolve(false);
     var plain = {}, writes = [], changed = [];
     Object.keys(profile).forEach(function (k) { if (IMG_KEYS.indexOf(k) < 0) plain[k] = profile[k]; });
-    var prev = lastSaved || {};
+    var first = !lastSaved[id], prev = lastSaved[id] || {};
     var plainChanged = Object.keys(plain).some(function (k) { return JSON.stringify(plain[k]) !== JSON.stringify(prev[k]); });
     if (plainChanged) {
-      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", "profile"), data:{ p:plain, updatedAt:FB.serverTimestamp(), updatedBy:S.user.uid } });
+      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", sid(id)), data:{ p:plain, updatedAt:FB.serverTimestamp(), updatedBy:S.user.uid } });
       SENSITIVE.forEach(function (k) { if ((plain[k] || "") !== (prev[k] || "")) changed.push(k); });
     }
     IMG_KEYS.forEach(function (k) {
       var v = profile[k] || null;
       if (JSON.stringify(v) === JSON.stringify(prev[k] || null)) return;
       if (v && JSON.stringify(v).length > 900000) { toast("The " + k + " image is too large to save online. Use a smaller image.", true); return; }
-      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", "img_" + k), data:{ v:v } });
+      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", iid(id, k)), data:{ v:v } });
       changed.push(k);
     });
     if (!writes.length) return Promise.resolve(false);
-    var detail = { fields:changed.slice(0, 20) };
+    var detail = { fields:changed.slice(0, 20), profile:plain.name || id };
     if (changed.indexOf("bankAc") >= 0) detail.bankAc = { from:mask(prev.bankAc), to:mask(plain.bankAc) };
     if (changed.indexOf("bankIfsc") >= 0) detail.bankIfsc = { from:prev.bankIfsc || "", to:plain.bankIfsc || "" };
     if (changed.indexOf("upi") >= 0) detail.upi = { from:prev.upi || "", to:plain.upi || "" };
-    var action = !lastSaved ? "profile.create" : (detail.bankAc || detail.bankIfsc || detail.upi) ? "profile.bank" : "profile.update";
-    if (!lastSaved) detail = { fields:changed.slice(0, 20) };
+    var action = first ? "profile.create" : (detail.bankAc || detail.bankIfsc || detail.upi) ? "profile.bank" : "profile.update";
+    if (first) detail = { fields:changed.slice(0, 20), profile:plain.name || id };
     return loggedWrite(action, detail, writes).then(function () {
-      lastSaved = JSON.parse(JSON.stringify(profile));
-      if (plain.name && plain.name !== S.company.name) return updateCompanyName(plain.name, plain.gstin);
+      lastSaved[id] = JSON.parse(JSON.stringify(profile));
+      if (id === "main" && plain.name && plain.name !== S.company.name) return updateCompanyName(plain.name, plain.gstin);
     }).then(function () { return true; });
   }
   function mask(ac) { ac = String(ac || ""); return ac ? "••" + ac.slice(-4) : ""; }
@@ -557,7 +569,7 @@
   var ACTIONS = {
     "signin":"signed in", "company.create":"created the company", "company.rename":"renamed the company", "company.domain":"changed the allowed email domain",
     "member.invite":"invited", "member.invite.revoke":"cancelled the invitation for", "member.join":"joined the company", "member.role":"changed the role of",
-    "member.remove":"removed", "profile.update":"updated company details", "profile.create":"saved the company details online", "profile.bank":"changed bank / UPI details",
+    "member.remove":"removed", "profile.update":"updated company details", "profile.create":"saved the company details online", "profile.list":"changed the list of business profiles", "profile.bank":"changed bank / UPI details",
     "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
   };
   function when(ts) {
@@ -580,8 +592,9 @@
     else if (a.action === "member.join") extra = "as " + (ROLES[d.role] || d.role);
     else if (a.action === "company.domain") extra = (d.from || "any") + " → " + (d.to || "any");
     else if (a.action === "profile.bank") extra = [d.bankAc ? "account " + (d.bankAc.from || "none") + " → " + (d.bankAc.to || "none") : "", d.bankIfsc ? "IFSC " + (d.bankIfsc.from || "none") + " → " + (d.bankIfsc.to || "none") : "", d.upi ? "UPI " + (d.upi.from || "none") + " → " + (d.upi.to || "none") : ""].filter(Boolean).join("; ");
-    else if (a.action === "profile.create") extra = "";
-    else if (a.action === "profile.update" && d.fields) extra = "(" + d.fields.join(", ") + ")";
+    else if (a.action === "profile.create") extra = d.profile ? "for " + d.profile : "";
+    else if (a.action === "profile.list") extra = d.added ? "(added " + d.added + ")" : d.removed ? "(removed " + d.removed + ")" : "";
+    else if (a.action === "profile.update" && d.fields) extra = (d.profile ? "for " + d.profile + " " : "") + "(" + d.fields.join(", ") + ")";
     else if (a.action === "signin") extra = d.method ? "with " + d.method : "";
     return (a.email || "Someone") + " " + v + (extra ? " " + extra : "");
   }
@@ -716,7 +729,7 @@
     on:function (f) { listeners.push(f); }, active:function () { return !!(S.user && S.cid); },
     can:function (r) { return !!S.role && RANK[S.role] >= RANK[r]; },
     signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount,
-    loadProfile:loadProfile, saveProfile:saveProfile, peekNumber:peekNumber, issue:issue, log:log,
+    loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
     renderTeam:renderTeam, renderDocs:renderDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
   };
