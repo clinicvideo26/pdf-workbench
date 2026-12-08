@@ -80,8 +80,14 @@
     var centre = lab[((h / 2) | 0) * w + ((w / 2) | 0)], pick = null;
     regions.forEach(function (r) { if (!pick || r.area > pick.area) pick = r; });
     regions.forEach(function (r) { if (r.id === centre && r.area > n * 0.12) pick = r; });
-    var inset = function () { var m = 0.03; return [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]; };
-    if (!pick || pick.area < n * 0.12 || pick.area > n * 0.97) return inset();
+    // nothing usable found, or the paper fills the photo: keep the whole photo (straightened by text angle later)
+    var inset = function () { var q0 = [[0, 0], [W, 0], [W, H], [0, H]]; q0.found = false; return q0; };
+    if (!pick || pick.area < n * 0.12 || pick.area > n * 0.9) return inset();
+    var touch = [0, 0, 0, 0];
+    for (var bx = 0; bx < w; bx++) { if (lab[bx] === pick.id) touch[0]++; if (lab[(h - 1) * w + bx] === pick.id) touch[2]++; }
+    for (var by = 0; by < h; by++) { if (lab[by * w] === pick.id) touch[3]++; if (lab[by * w + w - 1] === pick.id) touch[1]++; }
+    var sides = (touch[0] > w * 0.5) + (touch[2] > w * 0.5) + (touch[1] > h * 0.5) + (touch[3] > h * 0.5);
+    if (sides >= 2) return inset();
     // four corners: extremes of x+y and x−y
     var tl = null, tr = null, br = null, bl = null, a = Infinity, b = -Infinity, cc = -Infinity, dd = Infinity;
     for (i = 0; i < n; i++) {
@@ -93,6 +99,7 @@
     }
     var q = [tl, tr, br, bl].map(function (pt) { return [(pt[0] + 0.5) / k, (pt[1] + 0.5) / k]; });
     if (quadArea(q) < W * H * 0.1) return inset();
+    q.found = true;
     return q;
   }
   function quadArea(q) {
@@ -165,6 +172,35 @@
     og.putImageData(od, 0, 0);
     return rotate ? rotateCanvas(out, rotate) : out;
   }
+  // angle of the text lines (−8°…8°): the rotation that makes rows of dark pixels sharpest
+  function textAngle(cv) {
+    var k = Math.min(1, 700 / Math.max(cv.width, cv.height)), w = Math.round(cv.width * k), h = Math.round(cv.height * k);
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.drawImage(cv, 0, 0, w, h);
+    var d = g.getImageData(0, 0, w, h).data, pts = [], sum = 0, cnt = 0, i;
+    for (i = 0; i < w * h; i++) { sum += d[i * 4 + 1]; cnt++; }
+    var mean = sum / cnt;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { if (d[(y * w + x) * 4 + 1] < mean * 0.6) pts.push(x - w / 2, y - h / 2); }
+    if (pts.length < 200) return 0;
+    var best = 0, bestScore = -1;
+    function score(a) {
+      var rad = a * Math.PI / 180, ca = Math.cos(rad), sa = Math.sin(rad), bins = new Float32Array(h * 2 + 4), off = h + 2;
+      for (var j = 0; j < pts.length; j += 2) { var yy = Math.round(-pts[j] * sa + pts[j + 1] * ca) + off; if (yy >= 0 && yy < bins.length) bins[yy]++; }
+      var sq = 0; for (var b = 0; b < bins.length; b++) sq += bins[b] * bins[b];
+      return sq;
+    }
+    for (var a = -8; a <= 8; a += 0.5) { var sc = score(a); if (sc > bestScore) { bestScore = sc; best = a; } }
+    for (a = best - 0.45; a <= best + 0.45; a += 0.1) { sc = score(a); if (sc > bestScore) { bestScore = sc; best = a; } }
+    return Math.abs(best) < 0.3 ? 0 : best;
+  }
+  function rotateFine(cv, deg) {
+    if (!deg) return cv;
+    var r = document.createElement("canvas"); r.width = cv.width; r.height = cv.height;
+    var g = r.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, r.width, r.height);
+    // edge colour fill: sample the page's own light tone so corners don't show as white wedges on tinted paper
+    g.translate(r.width / 2, r.height / 2); g.rotate(-deg * Math.PI / 180); g.drawImage(cv, -cv.width / 2, -cv.height / 2);
+    return r;
+  }
   function rotateCanvas(cv, deg) {
     deg = ((deg % 360) + 360) % 360; if (!deg) return cv;
     var r = document.createElement("canvas"), sideways = deg === 90 || deg === 270;
@@ -201,8 +237,36 @@
       bgc.drawImage(s, 0, 0, w, h);
       bg = bgc.getImageData(0, 0, w, h).data;
     }
+    var paperLevel = 0;
+    if (bg) {
+      var hist = new Uint32Array(256), tot = 0;
+      for (var q2 = 0; q2 < bg.length; q2 += 16) { hist[(bg[q2] * 0.3 + bg[q2 + 1] * 0.59 + bg[q2 + 2] * 0.11) | 0]++; tot++; }
+      var acc = 0; for (var hv = 0; hv < 256; hv++) { acc += hist[hv]; if (acc > tot * 0.6) { paperLevel = hv; break; } }
+    }
+    var bm = kind !== "color" ? borderMask(cv) : null, bw0 = bm ? bm.w : 0;
+    var blurD = null;
+    if (kind === "doc") {
+      var bc = document.createElement("canvas"); bc.width = w; bc.height = h;
+      var bcg = bc.getContext("2d"); bcg.filter = "blur(" + (Math.max(w, h) > 1600 ? 1.4 : 1) + "px)"; bcg.drawImage(cv, 0, 0);
+      blurD = bcg.getImageData(0, 0, w, h).data;
+    }
     for (var i = 0; i < d.length; i += 4) {
+      if (bm) {
+        var pp = i >> 2, mi = (((pp / w) | 0) * bm.sy | 0) * bw0 + (((pp % w) * bm.sx) | 0);
+        if (bm.m[mi]) {   // dark area at the edge: clean it against its own brightness, so it turns white but text in it stays
+          var ref = Math.max(30, bm.loc[mi] * 1.08), Lm = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) * 255 / ref;
+          Lm = Lm > 170 ? 255 : curve(Lm * 0.9);
+          d[i] = d[i + 1] = d[i + 2] = Lm; continue;
+        }
+      }
       var r = d[i], gg = d[i + 1], bb = d[i + 2];
+      if (blurD) {   // unsharp mask: crisper letters
+        r += (r - blurD[i]) * 0.7; gg += (gg - blurD[i + 1]) * 0.7; bb += (bb - blurD[i + 2]) * 0.7;
+      }
+      var bgL = bg ? bg[i] * 0.3 + bg[i + 1] * 0.59 + bg[i + 2] * 0.11 : 0, pxL = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      if (bg && paperLevel && (bgL < paperLevel * 0.62 || (bgL < paperLevel * 0.85 && pxL < paperLevel * 0.55 && pxL > bgL * 0.6))) {
+        d[i] = d[i + 1] = d[i + 2] = 255; continue;   // table or shadow beyond the paper's edge
+      }
       if (bg) {
         r = Math.min(255, r * 245 / Math.max(40, bg[i])); gg = Math.min(255, gg * 245 / Math.max(40, bg[i + 1])); bb = Math.min(255, bb * 245 / Math.max(40, bg[i + 2]));
       }
@@ -213,6 +277,7 @@
       } else {
         var L = 0.299 * r + 0.587 * gg + 0.114 * bb;
         if (kind === "bw") L = L > 165 ? 255 : L < 110 ? 0 : (L - 110) * 255 / 55;
+        else if (kind === "doc") L = curve(L);
         else L = curve(L);
         d[i] = d[i + 1] = d[i + 2] = L;
       }
@@ -220,10 +285,45 @@
     g.putImageData(img, 0, 0);
     return cv;
   }
+  function borderMask(cv) {
+    var k = Math.min(1, 420 / Math.max(cv.width, cv.height)), w = Math.max(4, Math.round(cv.width * k)), h = Math.max(4, Math.round(cv.height * k));
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.filter = "blur(1px)"; g.drawImage(cv, 0, 0, w, h);
+    var d = g.getImageData(0, 0, w, h).data, n = w * h, L = new Uint8Array(n), hist = new Uint32Array(256), i;
+    for (i = 0; i < n; i++) { L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; hist[L[i]]++; }
+    var acc = 0, paper = 255; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.35) { paper = i; break; } }
+    var thr = paper * 0.62, m = new Uint8Array(n), st = new Int32Array(n), sp = 0;
+    function seed(p) { if (!m[p] && L[p] < thr) { m[p] = 1; st[sp++] = p; } }
+    for (var x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+    for (var y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+    while (sp) {
+      var p = st[--sp], px = p % w, py = (p / w) | 0;
+      if (px > 0) seed(p - 1); if (px < w - 1) seed(p + 1); if (py > 0) seed(p - w); if (py < h - 1) seed(p + w);
+    }
+    var cnt = 0; for (i = 0; i < n; i++) cnt += m[i];
+    if (cnt < n * 0.004) return null;
+    // grow by one cell so the soft edge of the dark area goes too
+    var m2 = new Uint8Array(n);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var on = 0; for (var yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1) && !on; yy++) for (var xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) if (m[yy * w + xx]) { on = 1; break; }
+      m2[y * w + x] = on;
+    }
+    // local brightness of the dark area, used instead of the paper's when cleaning it (keeps any text inside it)
+    var lb = document.createElement("canvas"); lb.width = w; lb.height = h;
+    var lg = lb.getContext("2d"); lg.filter = "blur(3px)"; lg.drawImage(cv, 0, 0, w, h);
+    var ld = lg.getImageData(0, 0, w, h).data, loc = new Uint8Array(n);
+    for (i = 0; i < n; i++) loc[i] = Math.max(L[i], (ld[i * 4] * 0.3 + ld[i * 4 + 1] * 0.59 + ld[i * 4 + 2] * 0.11) | 0);
+    return { w:w, h:h, m:m2, loc:loc, sx:w / cv.width, sy:h / cv.height };
+  }
   function curve(v) { v = (v - 18) * 1.12; return v > 238 ? 255 : v < 0 ? 0 : v; }
 
   function render(pg) {
-    var straight = warp(pg.src, pg.quad, pg.rotate);
+    var straight = warp(pg.src, pg.quad, 0);
+    if (pg.quad.found === false) {
+      if (pg.skew == null) pg.skew = textAngle(straight);
+      straight = rotateFine(straight, pg.skew);
+    }
+    if (pg.rotate) straight = rotateCanvas(straight, pg.rotate);
     pg.out = applyFilter(straight, pg.filter);
     var t = document.createElement("canvas"), k = 220 / Math.max(pg.out.width, pg.out.height);
     t.width = Math.max(1, Math.round(pg.out.width * k)); t.height = Math.max(1, Math.round(pg.out.height * k));
@@ -389,7 +489,7 @@
       function place() { h.style.left = (pg.quad[i][0] * k / cv.width * 100) + "%"; h.style.top = (pg.quad[i][1] * k / cv.height * 100) + "%"; }
       place(); h._place = place;
       h.addEventListener("pointerdown", function (e) {
-        e.preventDefault(); h.setPointerCapture(e.pointerId);
+        e.preventDefault(); h.setPointerCapture(e.pointerId); pg.quad.found = true;
         function mv(ev) {
           var r = cv.getBoundingClientRect(), sc = pg.src.width / r.width;
           pg.quad[i] = [Math.max(0, Math.min(pg.src.width, (ev.clientX - r.left) * sc)), Math.max(0, Math.min(pg.src.height, (ev.clientY - r.top) * sc))];
@@ -400,7 +500,7 @@
       });
       h.addEventListener("keydown", function (e) {
         var step = (e.shiftKey ? 20 : 4) / k, dx = { ArrowLeft:-step, ArrowRight:step }[e.key] || 0, dy = { ArrowUp:-step, ArrowDown:step }[e.key] || 0;
-        if (!dx && !dy) return; e.preventDefault();
+        if (!dx && !dy) return; e.preventDefault(); pg.quad.found = true;
         pg.quad[i] = [Math.max(0, Math.min(pg.src.width, pg.quad[i][0] + dx)), Math.max(0, Math.min(pg.src.height, pg.quad[i][1] + dy))];
         place(); draw(); refreshThumb();
       });
@@ -416,8 +516,8 @@
     stage.appendChild(el("div", { "class":"sc-tools" }, [
       f,
       el("button", { "class":"st-btn small", type:"button", text:"Rotate ↻", title:"Rotate the scanned page", onclick:function () { pg.rotate = (pg.rotate + 90) % 360; render(pg); paint(); } }),
-      el("button", { "class":"st-btn small", type:"button", text:"Find edges again", onclick:function () { pg.quad = detect(pg.src); render(pg); paint(); } }),
-      el("button", { "class":"st-btn small", type:"button", text:"Use whole photo", onclick:function () { var W = pg.src.width, H = pg.src.height; pg.quad = [[0, 0], [W, 0], [W, H], [0, H]]; render(pg); paint(); } }),
+      el("button", { "class":"st-btn small", type:"button", text:"Find edges again", onclick:function () { pg.quad = detect(pg.src); pg.skew = null; render(pg); paint(); } }),
+      el("button", { "class":"st-btn small", type:"button", text:"Use whole photo", onclick:function () { var W = pg.src.width, H = pg.src.height; pg.quad = [[0, 0], [W, 0], [W, H], [0, H]]; pg.quad.found = false; pg.skew = null; render(pg); paint(); } }),
       el("button", { "class":"st-btn small", type:"button", text:"Preview result", onclick:function () { preview(pg); } })
     ]));
   }
