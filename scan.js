@@ -7,7 +7,7 @@
   "use strict";
 
   var pages = [], sel = -1, root = null, busy = false;
-  var FILTERS = [["doc", "Clean document"], ["color", "Original colour"], ["gray", "Greyscale"], ["bw", "Black & white"]];
+  var FILTERS = [["doc", "Colour scan (clean)"], ["color", "Original photo"], ["gray", "Greyscale"]];
   var MAX_SIDE = 2200;
 
   function el(tag, attrs, kids) {
@@ -199,6 +199,7 @@
     var g = r.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, r.width, r.height);
     // edge colour fill: sample the page's own light tone so corners don't show as white wedges on tinted paper
     g.translate(r.width / 2, r.height / 2); g.rotate(-deg * Math.PI / 180); g.drawImage(cv, -cv.width / 2, -cv.height / 2);
+    g.setTransform(1, 0, 0, 1, 0, 0);   // later steps draw on this canvas in plain pixel coordinates
     return r;
   }
   function rotateCanvas(cv, deg) {
@@ -206,6 +207,7 @@
     var r = document.createElement("canvas"), sideways = deg === 90 || deg === 270;
     r.width = sideways ? cv.height : cv.width; r.height = sideways ? cv.width : cv.height;
     var g = r.getContext("2d"); g.translate(r.width / 2, r.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(cv, -cv.width / 2, -cv.height / 2);
+    g.setTransform(1, 0, 0, 1, 0, 0);   // later steps draw on this canvas in plain pixel coordinates
     return r;
   }
 
@@ -214,77 +216,161 @@
   // so paper turns white and ink stays dark; black & white thresholds that result.
   function applyFilter(cv, kind) {
     if (kind === "color") return cv;
-    var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data;
-    var bg = null;
-    if (kind === "doc" || kind === "bw" || kind === "gray") {
-      // paper brightness at two scales: a fine one that follows creases and narrow shadows, and a coarse
-      // one used where the fine estimate sits inside big dark print (logos, headings) so they keep their ink
-      var fine = paperEstimate(cv, 110, 1, Math.max(2, Math.round(Math.max(w, h) / 200)), d);
-      var coarse = paperEstimate(cv, 40, 1, Math.max(4, Math.round(Math.max(w, h) / 110)), d);
-      var hist0 = new Uint32Array(256), tot0 = 0;
-      for (var q0 = 0; q0 < coarse.length; q0 += 32) { hist0[(coarse[q0] * 0.3 + coarse[q0 + 1] * 0.59 + coarse[q0 + 2] * 0.11) | 0]++; tot0++; }
-      var acc0 = 0, paper0 = 230; for (var h0 = 255; h0 >= 0; h0--) { acc0 += hist0[h0]; if (acc0 > tot0 * 0.4) { paper0 = h0; break; } }
-      bg = new Uint8ClampedArray(fine.length);
-      for (var j = 0; j < fine.length; j += 4) {
-        var fl = fine[j] * 0.3 + fine[j + 1] * 0.59 + fine[j + 2] * 0.11;
-        var src = fl < paper0 * 0.5 ? coarse : fine;
-        bg[j] = src[j]; bg[j + 1] = src[j + 1]; bg[j + 2] = src[j + 2];
-      }
-    }
-    var paperLevel = 0;
-    if (bg) {
-      var hist = new Uint32Array(256), tot = 0;
-      for (var q2 = 0; q2 < bg.length; q2 += 16) { hist[(bg[q2] * 0.3 + bg[q2 + 1] * 0.59 + bg[q2 + 2] * 0.11) | 0]++; tot++; }
-      var acc = 0; for (var hv = 0; hv < 256; hv++) { acc += hist[hv]; if (acc > tot * 0.6) { paperLevel = hv; break; } }
-    }
-    var bm = kind !== "color" ? borderMask(cv) : null, bw0 = bm ? bm.w : 0;
-    var es = kind !== "color" ? edgeStrips(cv) : null;
-    var blurD = null;
-    if (kind === "doc") {
-      var bc = document.createElement("canvas"); bc.width = w; bc.height = h;
-      var bcg = bc.getContext("2d"); bcg.filter = "blur(" + (Math.max(w, h) > 1600 ? 1.4 : 1) + "px)"; bcg.drawImage(cv, 0, 0);
-      blurD = bcg.getImageData(0, 0, w, h).data;
-    }
-    for (var i = 0; i < d.length; i += 4) {
-      if (es) { var pe = i >> 2; if (es.m[(((pe / w) | 0) * es.sy | 0) * es.w + (((pe % w) * es.sx) | 0)]) { d[i] = d[i + 1] = d[i + 2] = 255; continue; } }
-      if (bm) {
-        var pp = i >> 2, mi = (((pp / w) | 0) * bm.sy | 0) * bw0 + (((pp % w) * bm.sx) | 0);
-        if (bm.m[mi]) {   // dark area at the edge: clean it against its own brightness, so it turns white but text in it stays
-          var ref = Math.max(30, bm.loc[mi] * 1.08), Lm = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) * 255 / ref;
-          Lm = Lm > 170 ? 255 : curve(Lm * 0.9);
-          d[i] = d[i + 1] = d[i + 2] = Lm; continue;
-        }
-      }
-      var r = d[i], gg = d[i + 1], bb = d[i + 2];
-      if (blurD) {   // unsharp mask: crisper letters
-        r += (r - blurD[i]) * 0.7; gg += (gg - blurD[i + 1]) * 0.7; bb += (bb - blurD[i + 2]) * 0.7;
-      }
-      var bgL = bg ? bg[i] * 0.3 + bg[i + 1] * 0.59 + bg[i + 2] * 0.11 : 0, pxL = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-      if (bg && paperLevel && (bgL < paperLevel * 0.62 || (bgL < paperLevel * 0.85 && pxL < paperLevel * 0.55 && pxL > bgL * 0.6))) {
-        d[i] = d[i + 1] = d[i + 2] = 255; continue;   // table or shadow beyond the paper's edge
-      }
-      if (bg) {
-        r = Math.min(255, r * 245 / Math.max(40, bg[i])); gg = Math.min(255, gg * 245 / Math.max(40, bg[i + 1])); bb = Math.min(255, bb * 245 / Math.max(40, bg[i + 2]));
-      }
+    var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data, n = w * h, i;
+    // 1. paper colour around every pixel: the brightest value within a window a little wider than a letter
+    //    stroke (a "closing"), so ink disappears from it but shadows, creases and tints stay in it
+    var rad = Math.max(6, Math.round(Math.max(w, h) / 110));
+    var bg = paperMap(d, w, h, rad);
+    // 2. where that estimate sits inside big dark print (logo, bold heading, thick lines), use a wider one
+    var wide = paperMap(d, w, h, rad * 4), hist = new Uint32Array(256);
+    for (i = 0; i < n; i += 7) hist[(wide[i * 3] * 0.3 + wide[i * 3 + 1] * 0.59 + wide[i * 3 + 2] * 0.11) | 0]++;
+    var tot = 0; for (i = 0; i < 256; i++) tot += hist[i];
+    var acc = 0, paper = 220; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc > tot * 0.5) { paper = i; break; } }
+    var es = edgeStrips(cv);
+    for (i = 0; i < n; i++) {
+      var o = i * 4, b = i * 3;
+      if (es && es.m[(((i / w) | 0) * es.sy | 0) * es.w + (((i % w) * es.sx) | 0)]) { d[o] = d[o + 1] = d[o + 2] = 255; continue; }
+      var br = bg[b], bgc = bg[b + 1], bb = bg[b + 2];
+      if (br * 0.3 + bgc * 0.59 + bb * 0.11 < paper * 0.55) { br = wide[b]; bgc = wide[b + 1]; bb = wide[b + 2]; }
+      // divide out lighting and the paper's tint: paper becomes neutral white
+      var r = d[o] * 255 / Math.max(24, br), gg = d[o + 1] * 255 / Math.max(24, bgc), bl = d[o + 2] * 255 / Math.max(24, bb);
+      if (r > 255) r = 255; if (gg > 255) gg = 255; if (bl > 255) bl = 255;
+      var L = r * 0.3 + gg * 0.59 + bl * 0.11, sat = Math.max(r, gg, bl) - Math.min(r, gg, bl);
+      // 3. tone: near-white -> white (removes greys, smudges, show-through); ink -> deeper
+      var L2 = ink(L);
       if (kind === "doc") {
-        // a little extra contrast; very light greys become white paper
-        r = curve(r); gg = curve(gg); bb = curve(bb);
-        var mxc = Math.max(r, gg, bb), mnc = Math.min(r, gg, bb);
-        if (mnc > 200 && mxc - mnc < 28) { r = gg = bb = 255; }   // faint grey smudges and show-through
-        d[i] = r; d[i + 1] = gg; d[i + 2] = bb;
-      } else {
-        var L = 0.299 * r + 0.587 * gg + 0.114 * bb;
-        if (kind === "bw") L = L > 165 ? 255 : L < 110 ? 0 : (L - 110) * 255 / 55;
-        else if (kind === "doc") L = curve(L);
-        else L = curve(L);
-        d[i] = d[i + 1] = d[i + 2] = L;
+        // colour scan: paper goes white, every ink keeps its own colour (blue pen, stamps, logo), deepened
+        if (L2 >= 255) { d[o] = d[o + 1] = d[o + 2] = 255; }
+        else {
+          if (sat > 28) L2 = Math.max(L2, L * 0.72);   // coloured ink (blue pen, stamps): deepen gently so the colour survives
+          var k = L > 1 ? L2 / L : 1; d[o] = clamp(r * k); d[o + 1] = clamp(gg * k); d[o + 2] = clamp(bl * k);
+        }
+      } else if (kind === "gray") {
+        d[o] = d[o + 1] = d[o + 2] = L2;
+      } else {                                 // black & white, with a soft edge so letters aren't jagged
+        var v = L < 150 ? 0 : L > 195 ? 255 : (L - 150) * 255 / 45;
+        d[o] = d[o + 1] = d[o + 2] = v;
       }
     }
     g.putImageData(img, 0, 0);
+    if (kind === "doc" || kind === "gray") sharpen(cv, 0.55);
+    edgeBands(cv);
     removeHoles(cv);
     return cv;
   }
-  // paper brightness: brightest value per small cell (so text never darkens it), widened by r cells, then smoothed
+  // Shadows and edges of other sheets survive as flat grey bands hugging the border. Ink is mostly
+  // black-or-white, a band is mostly mid-grey: walk in from each edge, segment by segment, and whiten
+  // lines while they are mostly mid-grey. Stops at the first line that looks like paper or print.
+  function edgeBands(cv) {
+    var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data;
+    var maxIn = Math.round(Math.min(w, h) * 0.06), seg = Math.max(24, Math.round(Math.max(w, h) / 70));
+    function dark(x0, y0, dx, dy, len) {       // fraction of non-paper pixels along a short line
+      var m = 0, x = x0, y = y0;
+      for (var t = 0; t < len; t++, x += dx, y += dy) { var o = (y * w + x) * 4; if (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11 < 238) m++; }
+      return m / len;
+    }
+    function wipe(x0, y0, dx, dy, len) { for (var t = 0, x = x0, y = y0; t < len; t++, x += dx, y += dy) { var o = (y * w + x) * 4; d[o] = d[o + 1] = d[o + 2] = 255; } }
+    // walk in from the edge through lines that are either blank or band (mostly non-paper); stop at the
+    // first line that looks like print (some ink, mostly paper) or after a run of blank lines past a band
+    function depthOf(line) {
+      var last = 0, blank = 0;
+      for (var k = 0; k < maxIn; k++) {
+        var f = line(k);
+        if (f > 0.4) { last = k + 1; blank = 0; }
+        else if (f < 0.03) { if (++blank > (last ? 6 : 10)) break; }   // a band must start near the edge
+        else break;
+      }
+      return last;
+    }
+    // the outermost sliver of a photo is never content, only paper edges and shadows: always white
+    var fr = Math.round(Math.min(w, h) * 0.018), x, y;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      if (x >= fr && x < w - fr && y >= fr && y < h - fr) { x = w - fr - 1; continue; }
+      var q = (y * w + x) * 4; d[q] = d[q + 1] = d[q + 2] = 255;
+    }
+    var s0, s1, i, depth, L;
+    for (s0 = 0; s0 < h; s0 += seg) {
+      s1 = Math.min(h, s0 + seg); L = s1 - s0;
+      depth = depthOf(function (k) { return dark(k, s0, 0, 1, L); });
+      for (i = 0; i < depth; i++) wipe(i, s0, 0, 1, L);
+      depth = depthOf(function (k) { return dark(w - 1 - k, s0, 0, 1, L); });
+      for (i = 0; i < depth; i++) wipe(w - 1 - i, s0, 0, 1, L);
+    }
+    for (s0 = 0; s0 < w; s0 += seg) {
+      s1 = Math.min(w, s0 + seg); L = s1 - s0;
+      depth = depthOf(function (k) { return dark(s0, k, 1, 0, L); });
+      for (i = 0; i < depth; i++) wipe(s0, i, 1, 0, L);
+      depth = depthOf(function (k) { return dark(s0, h - 1 - k, 1, 0, L); });
+      for (i = 0; i < depth; i++) wipe(s0, h - 1 - i, 1, 0, L);
+    }
+    g.putImageData(img, 0, 0);
+  }
+  function clamp(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+  // tone curve after lighting is removed: paper (>= 212) is pure white; ink is darkened smoothly
+  function ink(L) { return L >= 212 ? 255 : 255 * Math.pow(L / 212, 1.7); }
+  // brightest colour within a square of radius r (separable max filter), then lightly smoothed
+  // paper colour: a "closing" (brightest within r, then darkest within r) per channel. Thin dark print
+  // vanishes, while the sharp edge of a fold or a shadow stays exactly where it is, so dividing by it
+  // leaves no dark streak beside creases. A short blur then hides the blockiness.
+  function paperMap(d, w, h, r) {
+    var n = w * h, a = new Uint8ClampedArray(n * 3), i;
+    for (i = 0; i < n; i++) { a[i * 3] = d[i * 4]; a[i * 3 + 1] = d[i * 4 + 1]; a[i * 3 + 2] = d[i * 4 + 2]; }
+    a = rankFilter(rankFilter(a, w, h, r, true), w, h, r, false);
+    return boxBlur3(a, w, h, Math.max(2, Math.round(r / 3)));
+  }
+  function rankFilter(src, w, h, r, isMax) {     // separable max/min over a (2r+1) square, O(n) with deques
+    var t = new Uint8ClampedArray(src.length), out = new Uint8ClampedArray(src.length), x, y, c;
+    function better(a, b) { return isMax ? a >= b : a <= b; }
+    var q = new Int32Array(Math.max(w, h) + 2 * r + 2);
+    for (y = 0; y < h; y++) for (c = 0; c < 3; c++) {
+      var hd = 0, tl = 0, row = y * w;
+      for (x = 0; x < w + r; x++) {
+        if (x < w) { var v = src[(row + x) * 3 + c]; while (tl > hd && better(v, src[(row + q[tl - 1]) * 3 + c])) tl--; q[tl++] = x; }
+        var cx = x - r; if (cx < 0) continue;
+        while (q[hd] < cx - r) hd++;
+        t[(row + cx) * 3 + c] = src[(row + q[hd]) * 3 + c];
+      }
+    }
+    for (x = 0; x < w; x++) for (c = 0; c < 3; c++) {
+      var hd2 = 0, tl2 = 0;
+      for (y = 0; y < h + r; y++) {
+        if (y < h) { var v2 = t[(y * w + x) * 3 + c]; while (tl2 > hd2 && better(v2, t[(q[tl2 - 1] * w + x) * 3 + c])) tl2--; q[tl2++] = y; }
+        var cy = y - r; if (cy < 0) continue;
+        while (q[hd2] < cy - r) hd2++;
+        out[(cy * w + x) * 3 + c] = t[(q[hd2] * w + x) * 3 + c];
+      }
+    }
+    return out;
+  }
+  function boxBlur3(a, w, h, r) {
+    var t = new Float32Array(a.length), o = new Uint8ClampedArray(a.length), x, y, c, s, k = 2 * r + 1;
+    for (y = 0; y < h; y++) for (c = 0; c < 3; c++) {
+      s = 0; for (x = -r; x <= r; x++) s += a[(y * w + Math.min(w - 1, Math.max(0, x))) * 3 + c];
+      for (x = 0; x < w; x++) {
+        t[(y * w + x) * 3 + c] = s / k;
+        s += a[(y * w + Math.min(w - 1, x + r + 1)) * 3 + c] - a[(y * w + Math.max(0, x - r)) * 3 + c];
+      }
+    }
+    for (x = 0; x < w; x++) for (c = 0; c < 3; c++) {
+      s = 0; for (y = -r; y <= r; y++) s += t[(Math.min(h - 1, Math.max(0, y)) * w + x) * 3 + c];
+      for (y = 0; y < h; y++) {
+        o[(y * w + x) * 3 + c] = s / k;
+        s += t[(Math.min(h - 1, y + r + 1) * w + x) * 3 + c] - t[(Math.max(0, y - r) * w + x) * 3 + c];
+      }
+    }
+    return o;
+  }
+  function sharpen(cv, amount) {
+    var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data;
+    var b = document.createElement("canvas"); b.width = w; b.height = h;
+    var bg = b.getContext("2d"); bg.filter = "blur(1px)"; bg.drawImage(cv, 0, 0);
+    var bd = bg.getImageData(0, 0, w, h).data;
+    for (var i = 0; i < d.length; i += 4) {
+      if (d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255) continue;
+      d[i] = clamp(d[i] + (d[i] - bd[i]) * amount); d[i + 1] = clamp(d[i + 1] + (d[i + 1] - bd[i + 1]) * amount); d[i + 2] = clamp(d[i + 2] + (d[i + 2] - bd[i + 2]) * amount);
+    }
+    g.putImageData(img, 0, 0);
+  }
   function paperEstimate(cv, cells, r, blurPx, src) {
     var w = cv.width, h = cv.height, cs = Math.max(2, Math.round(Math.max(w, h) / cells));
     var sw = Math.ceil(w / cs), sh = Math.ceil(h / cs), cm = new Uint8ClampedArray(sw * sh * 4), x, y, c;
@@ -351,13 +437,13 @@
     var g = c.getContext("2d"); g.drawImage(cv, 0, 0, w, h);
     var d = g.getImageData(0, 0, w, h).data, n = w * h, dark = new Uint8Array(n), lab = new Int32Array(n), st = new Int32Array(n), i;
     var L = new Uint8Array(n);
-    for (i = 0; i < n; i++) { L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; dark[i] = L[i] < 200 ? 1 : 0; }
+    for (i = 0; i < n; i++) { L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; dark[i] = L[i] < 240 ? 1 : 0; }
     var holes = [], id = 0, minD = w * 0.016, maxD = w * 0.055;
     for (var s0 = 0; s0 < n; s0++) {
       if (!dark[s0] || lab[s0]) continue;
-      id++; var sp = 0, area = 0, x0 = w, x1 = 0, y0 = h, y1 = 0; st[sp++] = s0; lab[s0] = id;
+      id++; var sp = 0, area = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, minL = 255; st[sp++] = s0; lab[s0] = id;
       while (sp) {
-        var p = st[--sp], x = p % w, y = (p / w) | 0; area++;
+        var p = st[--sp], x = p % w, y = (p / w) | 0; area++; if (L[p] < minL) minL = L[p];
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         if (x > 0 && dark[p - 1] && !lab[p - 1]) { lab[p - 1] = id; st[sp++] = p - 1; }
         if (x < w - 1 && dark[p + 1] && !lab[p + 1]) { lab[p + 1] = id; st[sp++] = p + 1; }
@@ -367,7 +453,11 @@
       var bw = x1 - x0 + 1, bh = y1 - y0 + 1, dia = (bw + bh) / 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       var round = bw / bh > 0.75 && bw / bh < 1.33 && area / (Math.PI * dia * dia / 4) > 0.72;
       var nearEdge = cx < w * 0.1 || cx > w * 0.9;
-      if (!(round && nearEdge && dia >= minD && dia <= maxD)) continue;
+      // a faint grey ghost (a hole after cleaning: only its shadow is left) - printed ink is far darker
+      var faint = minL > 140 && Math.max(bw, bh) <= maxD && Math.max(bw, bh) >= 2;
+      if (!nearEdge || dia > maxD) continue;
+      if (!faint) {
+      if (!(round && dia >= minD)) continue;
       // solid inside (letters like o, e, N have gaps) ...
       var inDark = 0, inTot = 0, ri = dia * 0.35;
       for (var iy = Math.round(cy - ri); iy <= Math.round(cy + ri); iy++) for (var ix = Math.round(cx - ri); ix <= Math.round(cx + ri); ix++) {
@@ -375,18 +465,23 @@
         inTot++; if (L[iy * w + ix] < 205) inDark++;
       }
       if (!inTot || inDark / inTot < 0.92) continue;
+      }
+      if (dia < 1) dia = 1;
       // ... and alone on blank paper: nothing dark anywhere within about two widths (words have neighbours)
       var light = 0, tot = 0, r1 = dia * 0.75, r2 = dia * 2.2;
       for (var a = 0; a < 64; a++) for (var rr = r1; rr <= r2; rr += Math.max(1, (r2 - r1) / 6)) {
         var px = Math.round(cx + Math.cos(a * Math.PI / 32) * rr), py = Math.round(cy + Math.sin(a * Math.PI / 32) * rr);
         if (px < 0 || py < 0 || px >= w || py >= h) continue;
-        tot++; if (L[py * w + px] > 200) light++;
+        tot++; if (L[py * w + px] > 238) light++;
       }
       if (tot && light / tot > 0.95) holes.push([cx / k, cy / k, dia / k]);
     }
     if (!holes.length) return;
-    var G = cv.getContext("2d"); G.fillStyle = "#fff";
+    var G = cv.getContext("2d");
+    G.save(); G.setTransform(1, 0, 0, 1, 0, 0); G.filter = "none"; G.globalAlpha = 1; G.globalCompositeOperation = "source-over";
+    G.fillStyle = "#fff";
     holes.forEach(function (hh) { G.beginPath(); G.arc(hh[0], hh[1], hh[2] * 0.75 + 3, 0, Math.PI * 2); G.fill(); });
+    G.restore();
   }
   // grey bands along the photo's edges (table, the next sheet, the paper's own edge in shadow):
   // walk in from each edge, band by band, while the strip is clearly darker than the paper and colourless
