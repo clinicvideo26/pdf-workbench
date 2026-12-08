@@ -307,7 +307,14 @@
   }
   function clamp(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
   // tone curve after lighting is removed: paper (>= 212) is pure white; ink is darkened smoothly
-  function ink(L) { return L >= 212 ? 255 : 255 * Math.pow(L / 212, 1.7); }
+  // thin serif print comes out of lighting-correction only a little darker than paper, so the curve is
+  // steep: anything clearly below paper is pulled hard towards black, with a short soft knee near white
+  function ink(L) {
+    if (L >= 232) return 255;
+    if (L >= 222) return 255 - (232 - L) * 2.2;            // knee: faint grain stays nearly white
+    var v = 233 - (222 - L) * 3.1;                          // 200 -> 165, 180 -> 103, 160 -> 41
+    return v < 0 ? 0 : v;
+  }
   // brightest colour within a square of radius r (separable max filter), then lightly smoothed
   // paper colour: a "closing" (brightest within r, then darkest within r) per channel. Thin dark print
   // vanishes, while the sharp edge of a fold or a shadow stays exactly where it is, so dividing by it
@@ -454,7 +461,8 @@
       var round = bw / bh > 0.75 && bw / bh < 1.33 && area / (Math.PI * dia * dia / 4) > 0.72;
       var nearEdge = cx < w * 0.1 || cx > w * 0.9;
       // a faint grey ghost (a hole after cleaning: only its shadow is left) - printed ink is far darker
-      var faint = minL > 140 && Math.max(bw, bh) <= maxD && Math.max(bw, bh) >= 2;
+      var outer = cx < w * 0.07 || cx > w * 0.93;   // the strip where binder holes sit, outside any text margin
+      var faint = (minL > 140 || (outer && minL > 50)) && Math.max(bw, bh) <= maxD && Math.max(bw, bh) >= 2;
       if (!nearEdge || dia > maxD) continue;
       if (!faint) {
       if (!(round && dia >= minD)) continue;
