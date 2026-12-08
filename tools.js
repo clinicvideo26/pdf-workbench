@@ -50,7 +50,7 @@
     if (levelKey === "image") return rasterizePdf(bytes, L, progress);
     var P = PDFLib, N = function (n) { return P.PDFName.of(n); };
     return P.PDFDocument.load(bytes, { ignoreEncryption:true, updateMetadata:false }).then(function (doc) {
-      var ctx = doc.context, jobs = [], stats = { images:0, changed:0 }, masks = {};
+      var ctx = doc.context, jobs = [], stats = { images:0, changed:0, merged:dedupeStreams(ctx) }, masks = {};
       // transparency masks (SMask) must stay greyscale and exact: never re-encode them
       ctx.enumerateIndirectObjects().forEach(function (pair) {
         var o = pair[1]; if (!o || !o.dict) return;
@@ -80,6 +80,43 @@
         return { bytes:out, stats:stats };
       });
     });
+  }
+
+  // Many PDFs carry the same font or picture once per page (signatures, logos, page-by-page exports).
+  // Identical streams are merged into one and every reference pointed at it: lossless, often a big saving.
+  function dedupeStreams(ctx) {
+    var P = PDFLib, seen = {}, remap = {}, merged = 0;
+    function hash(bytes) {
+      var h = 2166136261 >>> 0;
+      for (var i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
+      return h;
+    }
+    function same(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+    ctx.enumerateIndirectObjects().forEach(function (pair) {
+      var ref = pair[0], obj = pair[1];
+      if (!(obj instanceof P.PDFRawStream) || obj.contents.length < 512) return;
+      var key = obj.contents.length + ":" + hash(obj.contents) + ":" + obj.dict.toString();
+      var first = seen[key];
+      if (first && same(first.obj.contents, obj.contents)) { remap[ref.toString()] = first.ref; merged++; }
+      else if (!first) seen[key] = { ref:ref, obj:obj };
+    });
+    if (!merged) return 0;
+    function fix(v) {
+      if (v instanceof P.PDFRef) { var to = remap[v.toString()]; return to || v; }
+      if (v instanceof P.PDFDict) { v.entries().forEach(function (e) { var nv = fix(e[1]); if (nv !== e[1]) v.set(e[0], nv); }); return v; }
+      if (v instanceof P.PDFArray) { for (var i = 0; i < v.size(); i++) { var x = v.get(i), nx = fix(x); if (nx !== x) v.set(i, nx); } return v; }
+      return v;
+    }
+    ctx.enumerateIndirectObjects().forEach(function (pair) {
+      var o = pair[1];
+      if (o instanceof P.PDFDict || o instanceof P.PDFArray) fix(o);
+      else if (o && o.dict) fix(o.dict);
+    });
+    fix(ctx.trailerInfo && ctx.trailerInfo.Root ? ctx.lookup(ctx.trailerInfo.Root) : null);
+    Object.keys(remap).forEach(function (k) {
+      var parts = k.split(" "); ctx.delete(P.PDFRef.of(parseInt(parts[0], 10), parseInt(parts[1], 10)));
+    });
+    return merged;
   }
 
   function lookupColorSpace(ctx, cs) {
@@ -1161,8 +1198,8 @@
       var opts = el("div", { "class":"tv-levels", role:"radiogroup", "aria-label":"Compression level" });
       Object.keys(LEVELS).forEach(function (k) {
         var L = LEVELS[k];
-        var b = el("button", { type:"button", role:"radio", "aria-checked":String(s.level === k), "class":"tv-level" + (s.level === k ? " on" : ""), onclick:function () { s.level = k; s.result = null; view(); } },
-          [el("b", { text:L.label }), el("span", { text:L.note })]);
+        var b = el("button", { type:"button", role:"radio", "aria-checked":String(s.level === k), "data-level":k, "class":"tv-level" + (s.level === k ? " on" : ""), onclick:function () { s.level = k; s.result = null; view(); } },
+          [el("b", { text:L.label }), el("span", { text:L.note }), el("em", { "class":"tv-est", text:estText(s, k) })]);
         opts.appendChild(b);
       });
       card.appendChild(opts);
@@ -1183,6 +1220,40 @@
     if (s.result) showResult();
   }
 
+  // Work out every level's result as soon as a PDF is chosen, so each option shows the size it will
+  // give. Results are kept, so pressing Compress afterwards is instant.
+  function estText(s, k) {
+    var e = s.est && s.est[k];
+    if (!s.file) return "";
+    if (!e) return s.estimating ? "Working out size…" : "";
+    if (e.error) return "";
+    if (e.bytes.length >= s.file.size) return "No saving for this file";
+    return "\u2248 " + mb(e.bytes.length) + "  (\u2212" + Math.round((1 - e.bytes.length / s.file.size) * 100) + "%)";
+  }
+  function paintEst(s) {
+    if (cur !== "compress" || state.compress !== s) return;
+    Array.prototype.forEach.call(document.querySelectorAll(".tv-level"), function (b) {
+      var em = b.querySelector(".tv-est"); if (em) em.textContent = estText(s, b.getAttribute("data-level"));
+    });
+  }
+  function estimateAll(s, f) {
+    if (f.size > 60 * 1048576) return;                       // very large files: work it out on Compress only
+    var token = s.estToken = {}, order = ["recommended", "strong", "light", "image"];
+    s.estimating = true; paintEst(s);
+    f.arrayBuffer().then(function (buf) {
+      var bytes = new Uint8Array(buf), i = 0;
+      function next() {
+        if (s.estToken !== token || s.file !== f) return;
+        if (i >= order.length) { s.estimating = false; paintEst(s); return; }
+        var k = order[i++];
+        return compressPdf(bytes, k, null).then(function (r) { if (s.estToken === token) s.est[k] = r; },
+                                                function () { if (s.estToken === token) s.est[k] = { error:true }; })
+          .then(function () { paintEst(s); }).then(tick).then(next);
+      }
+      return next();
+    })["catch"](function () { s.estimating = false; paintEst(s); });
+  }
+
   function pick(f) {
     var s = state[cur] || (state[cur] = {});
     var isPdf = /\.pdf$/i.test(f.name) || f.type === "application/pdf";
@@ -1192,7 +1263,8 @@
       status("Choose a Word document (.docx).", true); return;
     }
     if (cur !== "word-to-pdf" && !isPdf) { status("Choose a PDF file.", true); return; }
-    s.file = f; s.result = null; view(); status("");
+    s.file = f; s.result = null; s.est = {}; view(); status("");
+    if (cur === "compress") estimateAll(s, f);
   }
 
   function run() {
@@ -1201,7 +1273,9 @@
     $("tvResult").textContent = ""; $("tvPreview").textContent = "";
     var t0 = performance.now();
     var job;
-    if (cur === "compress") job = f.arrayBuffer().then(function (b) { return compressPdf(new Uint8Array(b), s.level, setProgress); })
+    var ready = cur === "compress" && s.est && s.est[s.level] && s.est[s.level].bytes;
+    if (ready) job = Promise.resolve({ bytes:s.est[s.level].bytes, stats:s.est[s.level].stats, before:f.size, after:s.est[s.level].bytes.length });
+    else if (cur === "compress") job = f.arrayBuffer().then(function (b) { return compressPdf(new Uint8Array(b), s.level, setProgress); })
       .then(function (r) { return { bytes:r.bytes, stats:r.stats, before:f.size, after:r.bytes.length }; });
     else if (cur === "word-to-pdf") job = wordToPdf(f, setProgress).then(function (r) { return { bytes:r.bytes, pages:r.pages }; });
     else job = f.arrayBuffer().then(function (b) { return pdfToWord(new Uint8Array(b), setProgress); });
