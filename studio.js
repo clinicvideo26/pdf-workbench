@@ -120,7 +120,7 @@
     name:"", tagline:"", address:"", state:"", phone:"", email:"", website:"", gstin:"", pan:"", cin:"",
     color:"#0f7b5f", design:"modern", logo:null, signature:null, stamp:null, signName:"", signTitle:"Authorised Signatory",
     bankName:"", bankAcName:"", bankAc:"", bankIfsc:"", bankBranch:"", upi:"", custom:null, customTop:140, customBottom:80,
-    allPages:true
+    allPages:true, logoScale:100, logoDX:0, logoDY:0, logoBox:true, hideName:false
   };
   var profile = Object.assign({}, DEFAULT_PROFILE, store.get("pw.profile", {}));
   var letter = Object.assign({ date:today(), ref:"", to:"", subject:"", body:"", closing:"Yours sincerely,", sign:true, stamp:false },
@@ -257,6 +257,19 @@
     page.drawImage(img, { x:x, y:page.getHeight() - y - h, width:w, height:h });
     return { w:w, h:h, x:x };
   }
+  // the logo, at the size and position the person chose (drag it on the preview, or use the size slider)
+  var lastLogoRect = null;
+  function drawLogo(ctx, page, x, y, maxW, maxH, align, opt) {
+    var img = ctx.imgs.logo; if (!img) return { w:0, h:0, x:x };
+    var k = Math.max(0.4, Math.min(2.5, (+profile.logoScale || 100) / 100));
+    var sc = Math.min(maxW * k / img.width, maxH * k / img.height), w = img.width * sc, h = img.height * sc;
+    if (align === "center") x -= w / 2; else if (align === "right") x -= w;
+    var rx = x + (+profile.logoDX || 0), ry = y + (+profile.logoDY || 0);
+    if (opt && opt.box) page.drawRectangle({ x:rx - opt.px, y:page.getHeight() - ry - h - opt.py, width:w + 2 * opt.px, height:h + 2 * opt.py, color:PDFLib.rgb(1, 1, 1), opacity:1 });
+    page.drawImage(img, { x:rx, y:page.getHeight() - ry - h, width:w, height:h });
+    if (!ctx.logoRect) { ctx.logoRect = { x:rx, y:ry, w:w, h:h }; if (!ctx.thumb) lastLogoRect = ctx.logoRect; }
+    return { w:w, h:h, x:x };
+  }
   function contactLines() {
     var p = profile, lines = [];
     var addr = (p.address || "").split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
@@ -271,6 +284,7 @@
   function drawLetterhead(ctx, page, first, designOverride) {
     var p = profile, W = page.getWidth(), H = page.getHeight(), c = hexRgb(p.color), cl = contactLines();
     var name = p.name || "Your Company Name", F = ctx.F, B = ctx.B, logo = ctx.imgs.logo;
+    var showName = !(p.hideName && logo);
     var M = 48;
     if (!first && !p.allPages) return { top:56, bottom:H - 50, left:M, right:W - M };
     var design = designOverride || p.design;
@@ -287,8 +301,8 @@
     var footY, top;
     if (design === "classic") {
       var y = 34;
-      if (logo) { y += drawImg(page, logo, W / 2, y, 150, 56, "center").h + 8; }
-      T(page, name, W / 2, y + 18, 19, B, INK, { align:"center" }); y += 24;
+      if (logo) { y += drawLogo(ctx, page, W / 2, y, 150, 56, "center").h + 8; }
+      if (showName) { T(page, name, W / 2, y + 18, 19, B, INK, { align:"center" }); y += 24; }
       if (p.tagline) { T(page, p.tagline, W / 2, y + 10, 9.5, F, GREY, { align:"center" }); y += 14; }
       var line1 = cl.addr.join(", ");
       wrap(line1, F, 8.5, W - 2 * M).forEach(function (l) { T(page, l, W / 2, y + 11, 8.5, F, GREY, { align:"center" }); y += 11; });
@@ -302,8 +316,8 @@
     if (design === "modern") {
       rect(page, 0, 0, W, 7, c);
       var lw = 0;
-      if (logo) lw = drawImg(page, logo, M, 30, 120, 54).w + 14;
-      T(page, name, M + lw, 52, 17, B, INK); if (p.tagline) T(page, p.tagline, M + lw, 66, 9, F, GREY);
+      if (logo) lw = drawLogo(ctx, page, M, 30, 120, 54).w + 14;
+      if (showName) T(page, name, M + lw, 52, 17, B, INK); if (p.tagline) T(page, p.tagline, M + lw, showName ? 66 : 56, 9, F, GREY);
       var ry = 36;
       cl.addr.concat(cl.reach).forEach(function (l) { T(page, l, W - M, ry, 8.5, F, GREY, { align:"right" }); ry += 11; });
       var hy = Math.max(96, ry + 8);
@@ -317,12 +331,12 @@
       var bh = 104; rect(page, 0, 0, W, bh, c);
       var lx = M;
       if (logo) {
-        var s = Math.min(100 / logo.width, 52 / logo.height), w2 = logo.width * s + 16, h2 = logo.height * s + 12;
-        page.drawRectangle({ x:M, y:H - 26 - h2, width:w2, height:h2, color:PDFLib.rgb(1, 1, 1), opacity:1 });
-        drawImg(page, logo, M + 8, 32, 100, 52); lx = M + w2 + 14;
+        var boxed = p.logoBox !== false;
+        var lg = drawLogo(ctx, page, M + (boxed ? 8 : 0), 32, 100, 52, null, boxed ? { box:true, px:8, py:6 } : null);
+        lx = M + lg.w + (boxed ? 16 : 0) + 14;
       }
       var white = PDFLib.rgb(1, 1, 1);
-      T(page, name, lx, 56, 18, B, white); if (p.tagline) T(page, p.tagline, lx, 71, 9, F, tint("#ffffff", 0));
+      if (showName) T(page, name, lx, 56, 18, B, white); if (p.tagline) T(page, p.tagline, lx, showName ? 71 : 56, 9, F, tint("#ffffff", 0));
       var ry2 = 34;
       cl.addr.concat(cl.reach).slice(0, 6).forEach(function (l) { T(page, l, W - M, ry2, 8.3, F, white, { align:"right" }); ry2 += 10.6; });
       rect(page, 0, H - 26, W, 26, tint(p.color, 0.85));
@@ -332,8 +346,8 @@
     if (design === "sidebar") {
       rect(page, 0, 0, 18, H, c);
       var sx = 60;
-      if (logo) drawImg(page, logo, W - M, 34, 110, 52, "right");
-      T(page, name, sx, 56, 19, B, INK); if (p.tagline) T(page, p.tagline, sx, 71, 9.5, F, GREY);
+      if (logo) drawLogo(ctx, page, W - M, 34, 110, 52, "right");
+      if (showName) T(page, name, sx, 56, 19, B, INK); if (p.tagline) T(page, p.tagline, sx, showName ? 71 : 56, 9.5, F, GREY);
       hline(page, sx, sx + 60, 84, c, 2.4);
       var fy0 = H - 34 - (cl.addr.length > 2 ? 11 : 0);
       var fl = [cl.addr.join(", "), cl.reach.join("   ·   "), cl.ids.join("   ")].filter(Boolean);
@@ -343,8 +357,8 @@
     }
     if (design === "minimal") {
       var mx = M;
-      if (logo) mx += drawImg(page, logo, M, 34, 80, 36).w + 10;
-      T(page, name, mx, 52, 13, B, INK); if (p.tagline) T(page, p.tagline, mx, 64, 8.5, F, GREY);
+      if (logo) mx += drawLogo(ctx, page, M, 34, 80, 36).w + 10;
+      if (showName) T(page, name, mx, 52, 13, B, INK); if (p.tagline) T(page, p.tagline, mx, showName ? 64 : 52, 8.5, F, GREY);
       hline(page, M, W - M, 82, LINE, 0.6);
       var fy2 = H - 42;
       hline(page, M, W - M, fy2 - 12, LINE, 0.5);
@@ -355,17 +369,17 @@
     }
     // elegant
     var ey = 40;
-    if (logo) ey += drawImg(page, logo, W / 2, ey, 90, 44, "center").h + 10;
+    if (logo) ey += drawLogo(ctx, page, W / 2, ey, 90, 44, "center").h + 10;
     var up = name.toUpperCase(), size = 19, sp = 2.2, tw = 0;
     for (var i = 0; i < up.length; i++) tw += safeWidth(ctx.T, up[i], size) + sp;
     tw -= sp;
     var ok = true; try { ctx.T.encodeText(up); } catch (e) { ok = false; }
-    if (ok) {
+    if (!showName) { tw = 0; }
+    else if (ok) {
       var cx = W / 2 - tw / 2;
       for (i = 0; i < up.length; i++) { T(page, up[i], cx, ey + 16, size, ctx.T, INK); cx += safeWidth(ctx.T, up[i], size) + sp; }
     } else { tw = T(page, name, W / 2, ey + 16, size, B, INK, { align:"center" }); }
-    hline(page, M, W / 2 - tw / 2 - 14, ey + 10, c, 0.8); hline(page, W / 2 + tw / 2 + 14, W - M, ey + 10, c, 0.8);
-    ey += 22;
+    if (showName) { hline(page, M, W / 2 - tw / 2 - 14, ey + 10, c, 0.8); hline(page, W / 2 + tw / 2 + 14, W - M, ey + 10, c, 0.8); ey += 22; }
     if (p.tagline) { T(page, p.tagline, W / 2, ey + 10, 10, ctx.TI, GREY, { align:"center", fallback:F }); ey += 14; }
     var efy = H - 46;
     hline(page, W / 2 - 40, W / 2 + 40, efy - 14, c, 0.8);
@@ -706,6 +720,7 @@
     var my = ++genToken;
     status("Updating preview…");
     return loadLibs().then(function () {
+      lastLogoRect = null;
       if (tab === "invoice") { lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf"; return buildInvoice(); }
       if (tab === "letterhead") {
         if (lhMode === "letter") { lastName = "letter-" + (letter.date || today()) + ".pdf"; return buildLetter(false); }
@@ -967,6 +982,23 @@
     return wrapEl;
   }
 
+  // size, position and look of the logo on letterheads, letters and invoices
+  function logoControls() {
+    var box = el("div", { "class":"st-logoctl" });
+    var size = el("input", { type:"range", min:40, max:250, step:5, value:+profile.logoScale || 100, "aria-label":"Logo size" });
+    var out = el("span", { "class":"st-hint", style:"margin:0;min-width:44px;text-align:right", text:(+profile.logoScale || 100) + "%" });
+    size.addEventListener("input", function () { profile.logoScale = +size.value; out.textContent = size.value + "%"; onProfile(); });
+    box.appendChild(el("label", { "class":"st-f full" }, ["Logo size", el("div", { style:"display:flex;align-items:center;gap:10px" }, [size, out])]));
+    box.appendChild(el("p", { "class":"st-hint", text:"Drag the logo on the preview to move it." }));
+    box.appendChild(el("div", { style:"display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px" }, [
+      el("button", { "class":"st-btn small", type:"button", text:"Reset size and position", onclick:function () {
+        profile.logoScale = 100; profile.logoDX = 0; profile.logoDY = 0; size.value = 100; out.textContent = "100%"; onProfile();
+      } })
+    ]));
+    box.appendChild(check("My logo already shows the company name — don't repeat it", profile, "hideName", onProfile));
+    box.appendChild(check("White box behind the logo (Bold band design)", profile, "logoBox", onProfile));
+    return box;
+  }
   function profileForm() {
     var f = el("div");
     f.appendChild(el("h2", { text:"Company profile" }));
@@ -999,6 +1031,7 @@
     ]));
     f.appendChild(el("h3", { text:"Logo, signature and stamp" }));
     f.appendChild(imageField("logo", "Logo", "PNG with a transparent background looks best.", false));
+    if (profile.logo) f.appendChild(logoControls());
     f.appendChild(imageField("signature", "Signature", "A photo of a signature on white paper works; the paper is removed.", true));
     f.appendChild(imageField("stamp", "Company stamp or seal", null, true));
     f.appendChild(el("div", { "class":"st-grid" }, [
@@ -1048,6 +1081,7 @@
       // small live thumbnail of each design with the current profile
       loadLibs().then(function () {
         return newDoc().then(function (ctx) {
+          ctx.thumb = true;
           return prepImages(ctx, d.id).then(function () { var pg = ctx.doc.addPage(A4); drawLetterhead(ctx, pg, true, d.id); return ctx.doc.save(); });
         });
       }).then(function (bytes) {
@@ -1290,6 +1324,49 @@
     ]));
     window.addEventListener("resize", debounce(function () { if (!$("studio").hidden && lastBytes) renderPreview(lastBytes, $("stPages"), previewWidth()); }, 200));
     startCloud($("stAccount"));
+    enableLogoDrag($("stPages"));
+  }
+  // drag the logo on the first page of the preview to move it
+  function enableLogoDrag(pages) {
+    function hit(e) {
+      var cv = pages.querySelector("canvas");
+      if (!cv || !lastLogoRect || (tab === "letterhead" && lhMode === "apply") || e.target !== cv) return null;
+      if (cloud() && !window.PWCloud.can("admin")) return null;
+      var r = cv.getBoundingClientRect(), k = r.width / A4[0], L = lastLogoRect;
+      var x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
+      return x >= L.x - 4 && x <= L.x + L.w + 4 && y >= L.y - 4 && y <= L.y + L.h + 4 ? { cv:cv, r:r, k:k } : null;
+    }
+    pages.addEventListener("pointermove", function (e) {
+      if (drag) return;
+      var cv = pages.querySelector("canvas"); if (cv) cv.style.cursor = hit(e) ? "move" : "";
+    });
+    var drag = null;
+    pages.addEventListener("pointerdown", function (e) {
+      var h = hit(e); if (!h) return;
+      e.preventDefault();
+      var L = lastLogoRect, ghost = el("div", { "class":"st-logoghost" });
+      ghost.style.cssText = "position:fixed;border:2px dashed var(--accent);background:rgba(15,123,95,.08);pointer-events:none;z-index:50;border-radius:3px;" +
+        "left:" + (h.r.left + L.x * h.k) + "px;top:" + (h.r.top + L.y * h.k) + "px;width:" + (L.w * h.k) + "px;height:" + (L.h * h.k) + "px";
+      document.body.appendChild(ghost);
+      drag = { x0:e.clientX, y0:e.clientY, k:h.k, ghost:ghost, id:e.pointerId };
+      try { pages.setPointerCapture(e.pointerId); } catch (er) {}
+    });
+    pages.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      drag.ghost.style.transform = "translate(" + (e.clientX - drag.x0) + "px," + (e.clientY - drag.y0) + "px)";
+    });
+    function end(e, cancel) {
+      if (!drag) return;
+      var d = drag; drag = null; d.ghost.remove();
+      try { pages.releasePointerCapture(d.id); } catch (er) {}
+      var dx = (e.clientX - d.x0) / d.k, dy = (e.clientY - d.y0) / d.k;
+      if (cancel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return;
+      profile.logoDX = Math.round(((+profile.logoDX || 0) + dx) * 10) / 10;
+      profile.logoDY = Math.round(((+profile.logoDY || 0) + dy) * 10) / 10;
+      onProfile();
+    }
+    pages.addEventListener("pointerup", function (e) { end(e); });
+    pages.addEventListener("pointercancel", function (e) { end(e, true); });
   }
 
   var built = false;
@@ -1314,5 +1391,5 @@
     loadLibs().then(generate)["catch"](function (e) { status(e.message || String(e), true); });
   }
 
-  window.PWStudio = { open:open, _calc:calc, _inWords:inWords, _money:money };
+  window.PWStudio = { open:open, _calc:calc, _inWords:inWords, _money:money, _logoRect:function () { return lastLogoRect; } };
 })();
