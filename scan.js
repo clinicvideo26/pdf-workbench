@@ -241,8 +241,12 @@
       if (kind === "doc") {
         // colour scan: paper goes white, every ink keeps its own colour (blue pen, stamps, logo), deepened
         if (L2 >= 255) { d[o] = d[o + 1] = d[o + 2] = 255; }
-        else {
-          if (sat > 28) L2 = Math.max(L2, L * 0.72);   // coloured ink (blue pen, stamps): deepen gently so the colour survives
+        else if (sat > 16) {
+          // coloured ink (blue pen, rubber stamps, logo): darken less and strengthen the colour, so a blue
+          // signature stays blue instead of turning black along with the print
+          var Lc = Math.max(L2, L * 0.7), boost = 1.9;
+          d[o] = clamp(Lc + (r - L) * boost); d[o + 1] = clamp(Lc + (gg - L) * boost); d[o + 2] = clamp(Lc + (bl - L) * boost);
+        } else {
           var k = L > 1 ? L2 / L : 1; d[o] = clamp(r * k); d[o + 1] = clamp(gg * k); d[o + 2] = clamp(bl * k);
         }
       } else if (kind === "gray") {
