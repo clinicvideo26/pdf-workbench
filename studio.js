@@ -456,9 +456,15 @@
   }
 
   // ---------------- invoice / quotation ----------------
+  // your own state: from the profile, or else from the first two digits of your GSTIN
+  function supplierState() {
+    if (profile.state) return profile.state;
+    var g = String(profile.gstin || "");
+    return /^\d\d/.test(g) && stateName(g.slice(0, 2)) ? g.slice(0, 2) : "";
+  }
   function calc() {
-    var pos = inv.place || (inv.client && inv.client.state) || "";
-    var intra = !pos || !profile.state || pos === profile.state;
+    var pos = inv.place || (inv.client && inv.client.state) || "", mine = supplierState();
+    var intra = !pos || !mine || pos === mine;
     var rows = inv.items.map(function (it) {
       var qty = num(it.qty), rate = num(it.rate), taxable = qty * rate, g = num(it.gst);
       return { it:it, qty:qty, rate:rate, taxable:taxable, gst:g, tax:taxable * g / 100 };
@@ -531,7 +537,7 @@
         var pos = inv.place || cl.state;
         if (pos) shipLines.push({ t:stateName(pos) + " (" + pos + ")", b:true });
         shipLines.push({ t:c.intra ? "Intra-state supply: CGST + SGST" : "Inter-state supply: IGST", g:true, s:8.5 });
-        if (profile.state) shipLines.push({ t:"Supplier state: " + stateName(profile.state) + " (" + profile.state + ")", g:true, s:8.5 });
+        if (supplierState()) shipLines.push({ t:"Supplier state: " + stateName(supplierState()) + " (" + supplierState() + ")", g:true, s:8.5 });
         var billTitle = inv.type === "quotation" ? "QUOTATION FOR" : "BILL TO";
         var ph = Math.max(party(L, billTitle, billLines, false), party(L + colW + 16, "PLACE OF SUPPLY", shipLines, false)) - py + 6;
         rect(page, L, py, colW, ph, soft); rect(page, L + colW + 16, py, colW, ph, soft);
@@ -1137,7 +1143,8 @@
     var f = el("div"), up = function () { saveInv(); refresh(); totalsBox(); };
     f.appendChild(el("h2", { text:"Invoice & quotation" }));
     f.appendChild(el("p", { "class":"lede", text:"Fill in the customer and items. GST is split into CGST and SGST, or IGST, from your state and the place of supply." }));
-    if (!profile.name || !profile.state) f.appendChild(el("p", { "class":"st-hint", html:'Add your company name, state and GSTIN in <b>Company profile</b> so they appear on the document and GST is worked out correctly.' }));
+    if (!supplierState()) f.appendChild(el("p", { "class":"st-hint", style:"color:var(--warn);font-weight:600", html:'Your own state isn\'t set, so GST is always shown as CGST + SGST. Add your <b>state</b> (or GSTIN) in <b>Company profile</b> and IGST will be used for other states.' }));
+    else if (!profile.name) f.appendChild(el("p", { "class":"st-hint", html:'Add your company name and GSTIN in <b>Company profile</b> so they appear on the document.' }));
     var seg = el("div", { "class":"st-seg" });
     Object.keys(DOC_TYPES).forEach(function (k) {
       seg.appendChild(el("button", { type:"button", "class":inv.type === k ? "on" : "", text:{ invoice:"Tax invoice", quotation:"Quotation", proforma:"Proforma" }[k], onclick:function () {
