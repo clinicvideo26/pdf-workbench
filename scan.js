@@ -217,25 +217,19 @@
     var w = cv.width, h = cv.height, g = cv.getContext("2d"), img = g.getImageData(0, 0, w, h), d = img.data;
     var bg = null;
     if (kind === "doc" || kind === "bw" || kind === "gray") {
-      var sw = Math.max(8, Math.round(w / 24)), sh = Math.max(8, Math.round(h / 24));
-      var s = document.createElement("canvas"); s.width = sw; s.height = sh;
-      var sg = s.getContext("2d"); sg.drawImage(cv, 0, 0, sw, sh);
-      // close dark text out of the background estimate: take the max of each pixel's neighbourhood
-      var sd = sg.getImageData(0, 0, sw, sh), sdd = sd.data, mx = new Uint8ClampedArray(sdd.length);
-      for (var y = 0; y < sh; y++) for (var x = 0; x < sw; x++) {
-        for (var c = 0; c < 3; c++) {
-          var best = 0;
-          for (var yy = Math.max(0, y - 1); yy <= Math.min(sh - 1, y + 1); yy++)
-            for (var xx = Math.max(0, x - 1); xx <= Math.min(sw - 1, x + 1); xx++) { var vv = sdd[(yy * sw + xx) * 4 + c]; if (vv > best) best = vv; }
-          mx[(y * sw + x) * 4 + c] = best;
-        }
-        mx[(y * sw + x) * 4 + 3] = 255;
+      // paper brightness at two scales: a fine one that follows creases and narrow shadows, and a coarse
+      // one used where the fine estimate sits inside big dark print (logos, headings) so they keep their ink
+      var fine = paperEstimate(cv, 110, 1, Math.max(2, Math.round(Math.max(w, h) / 200)), d);
+      var coarse = paperEstimate(cv, 40, 1, Math.max(4, Math.round(Math.max(w, h) / 110)), d);
+      var hist0 = new Uint32Array(256), tot0 = 0;
+      for (var q0 = 0; q0 < coarse.length; q0 += 32) { hist0[(coarse[q0] * 0.3 + coarse[q0 + 1] * 0.59 + coarse[q0 + 2] * 0.11) | 0]++; tot0++; }
+      var acc0 = 0, paper0 = 230; for (var h0 = 255; h0 >= 0; h0--) { acc0 += hist0[h0]; if (acc0 > tot0 * 0.4) { paper0 = h0; break; } }
+      bg = new Uint8ClampedArray(fine.length);
+      for (var j = 0; j < fine.length; j += 4) {
+        var fl = fine[j] * 0.3 + fine[j + 1] * 0.59 + fine[j + 2] * 0.11;
+        var src = fl < paper0 * 0.5 ? coarse : fine;
+        bg[j] = src[j]; bg[j + 1] = src[j + 1]; bg[j + 2] = src[j + 2];
       }
-      sg.putImageData(new ImageData(mx, sw, sh), 0, 0);
-      var b = document.createElement("canvas"); b.width = w; b.height = h;
-      var bgc = b.getContext("2d"); bgc.imageSmoothingQuality = "high"; bgc.filter = "blur(" + Math.max(4, Math.round(Math.max(w, h) / 120)) + "px)";
-      bgc.drawImage(s, 0, 0, w, h);
-      bg = bgc.getImageData(0, 0, w, h).data;
     }
     var paperLevel = 0;
     if (bg) {
@@ -273,6 +267,8 @@
       if (kind === "doc") {
         // a little extra contrast; very light greys become white paper
         r = curve(r); gg = curve(gg); bb = curve(bb);
+        var mxc = Math.max(r, gg, bb), mnc = Math.min(r, gg, bb);
+        if (mnc > 200 && mxc - mnc < 28) { r = gg = bb = 255; }   // faint grey smudges and show-through
         d[i] = r; d[i + 1] = gg; d[i + 2] = bb;
       } else {
         var L = 0.299 * r + 0.587 * gg + 0.114 * bb;
@@ -283,7 +279,38 @@
       }
     }
     g.putImageData(img, 0, 0);
+    removeHoles(cv);
     return cv;
+  }
+  // paper brightness: brightest value per small cell (so text never darkens it), widened by r cells, then smoothed
+  function paperEstimate(cv, cells, r, blurPx, src) {
+    var w = cv.width, h = cv.height, cs = Math.max(2, Math.round(Math.max(w, h) / cells));
+    var sw = Math.ceil(w / cs), sh = Math.ceil(h / cs), cm = new Uint8ClampedArray(sw * sh * 4), x, y, c;
+    var d = src || cv.getContext("2d").getImageData(0, 0, w, h).data;
+    for (y = 0; y < h; y++) {
+      var row = ((y / cs) | 0) * sw;
+      for (x = 0; x < w; x++) {
+        var o = (y * w + x) * 4, t = (row + ((x / cs) | 0)) * 4;
+        if (d[o] > cm[t]) cm[t] = d[o]; if (d[o + 1] > cm[t + 1]) cm[t + 1] = d[o + 1]; if (d[o + 2] > cm[t + 2]) cm[t + 2] = d[o + 2];
+      }
+    }
+    var mx = new Uint8ClampedArray(cm.length);
+    for (y = 0; y < sh; y++) for (x = 0; x < sw; x++) {
+      var t2 = (y * sw + x) * 4;
+      for (c = 0; c < 3; c++) {
+        var best = 0;
+        for (var yy = Math.max(0, y - r); yy <= Math.min(sh - 1, y + r); yy++)
+          for (var xx = Math.max(0, x - r); xx <= Math.min(sw - 1, x + r); xx++) { var v = cm[(yy * sw + xx) * 4 + c]; if (v > best) best = v; }
+        mx[t2 + c] = best;
+      }
+      mx[t2 + 3] = 255;
+    }
+    var s = document.createElement("canvas"); s.width = sw; s.height = sh;
+    s.getContext("2d").putImageData(new ImageData(mx, sw, sh), 0, 0);
+    var b = document.createElement("canvas"); b.width = w; b.height = h;
+    var bgc = b.getContext("2d"); bgc.imageSmoothingQuality = "high"; bgc.filter = "blur(" + blurPx + "px)";
+    bgc.drawImage(s, 0, 0, sw * cs, sh * cs);
+    return bgc.getImageData(0, 0, w, h).data;
   }
   function borderMask(cv) {
     var k = Math.min(1, 420 / Math.max(cv.width, cv.height)), w = Math.max(4, Math.round(cv.width * k)), h = Math.max(4, Math.round(cv.height * k));
@@ -314,6 +341,50 @@
     var ld = lg.getImageData(0, 0, w, h).data, loc = new Uint8Array(n);
     for (i = 0; i < n; i++) loc[i] = Math.max(L[i], (ld[i * 4] * 0.3 + ld[i * 4 + 1] * 0.59 + ld[i * 4 + 2] * 0.11) | 0);
     return { w:w, h:h, m:m2, loc:loc, sx:w / cv.width, sy:h / cv.height };
+  }
+  // punch holes: small round dark blobs near the left, right or top edge -> painted white
+  function removeHoles(cv) {
+    var W = cv.width, H = cv.height, k = Math.min(1, 500 / Math.max(W, H)), w = Math.round(W * k), h = Math.round(H * k);
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.drawImage(cv, 0, 0, w, h);
+    var d = g.getImageData(0, 0, w, h).data, n = w * h, dark = new Uint8Array(n), lab = new Int32Array(n), st = new Int32Array(n), i;
+    var L = new Uint8Array(n);
+    for (i = 0; i < n; i++) { L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0; dark[i] = L[i] < 200 ? 1 : 0; }
+    var holes = [], id = 0, minD = w * 0.016, maxD = w * 0.055;
+    for (var s0 = 0; s0 < n; s0++) {
+      if (!dark[s0] || lab[s0]) continue;
+      id++; var sp = 0, area = 0, x0 = w, x1 = 0, y0 = h, y1 = 0; st[sp++] = s0; lab[s0] = id;
+      while (sp) {
+        var p = st[--sp], x = p % w, y = (p / w) | 0; area++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && dark[p - 1] && !lab[p - 1]) { lab[p - 1] = id; st[sp++] = p - 1; }
+        if (x < w - 1 && dark[p + 1] && !lab[p + 1]) { lab[p + 1] = id; st[sp++] = p + 1; }
+        if (y > 0 && dark[p - w] && !lab[p - w]) { lab[p - w] = id; st[sp++] = p - w; }
+        if (y < h - 1 && dark[p + w] && !lab[p + w]) { lab[p + w] = id; st[sp++] = p + w; }
+      }
+      var bw = x1 - x0 + 1, bh = y1 - y0 + 1, dia = (bw + bh) / 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      var round = bw / bh > 0.75 && bw / bh < 1.33 && area / (Math.PI * dia * dia / 4) > 0.72;
+      var nearEdge = cx < w * 0.1 || cx > w * 0.9;
+      if (!(round && nearEdge && dia >= minD && dia <= maxD)) continue;
+      // solid inside (letters like o, e, N have gaps) ...
+      var inDark = 0, inTot = 0, ri = dia * 0.35;
+      for (var iy = Math.round(cy - ri); iy <= Math.round(cy + ri); iy++) for (var ix = Math.round(cx - ri); ix <= Math.round(cx + ri); ix++) {
+        if (ix < 0 || iy < 0 || ix >= w || iy >= h || (ix - cx) * (ix - cx) + (iy - cy) * (iy - cy) > ri * ri) continue;
+        inTot++; if (L[iy * w + ix] < 205) inDark++;
+      }
+      if (!inTot || inDark / inTot < 0.92) continue;
+      // ... and alone on blank paper: nothing dark anywhere within about two widths (words have neighbours)
+      var light = 0, tot = 0, r1 = dia * 0.75, r2 = dia * 2.2;
+      for (var a = 0; a < 64; a++) for (var rr = r1; rr <= r2; rr += Math.max(1, (r2 - r1) / 6)) {
+        var px = Math.round(cx + Math.cos(a * Math.PI / 32) * rr), py = Math.round(cy + Math.sin(a * Math.PI / 32) * rr);
+        if (px < 0 || py < 0 || px >= w || py >= h) continue;
+        tot++; if (L[py * w + px] > 200) light++;
+      }
+      if (tot && light / tot > 0.95) holes.push([cx / k, cy / k, dia / k]);
+    }
+    if (!holes.length) return;
+    var G = cv.getContext("2d"); G.fillStyle = "#fff";
+    holes.forEach(function (hh) { G.beginPath(); G.arc(hh[0], hh[1], hh[2] * 0.75 + 3, 0, Math.PI * 2); G.fill(); });
   }
   function curve(v) { v = (v - 18) * 1.12; return v > 238 ? 255 : v < 0 ? 0 : v; }
 
