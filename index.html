@@ -783,7 +783,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <p class="sigerr" id="picErr" hidden></p>
     <div class="picready" id="picReady" hidden role="status">
       <b id="picReadyText">Your PDF is ready.</b>
-      <span>If it didn't download by itself, tap Download.</span>
+      <span id="picReadyHint">If it didn't download by itself, tap Download.</span>
       <span class="picready-ops"><a class="btn primary sm" id="picReadyDl" download>Download</a><a class="btn sm" id="picReadyOpen" target="_blank" rel="noopener">Open PDF</a></span>
     </div>
     <div class="modal-ops">
@@ -2214,9 +2214,25 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       if (err && err.name === "TypeError") return open({ suggestedName:suggested });
       throw err;
     }).then(function (h) {
-      return { name:h.name, where:"the folder you chose", write:function (d) {
-        return h.createWritable().then(function (w) { return w.write(toBlob(d)).then(function () { return w.close(); }); });
+      var t = { name:h.name, where:"the folder you chose", write:function (d) {
+        var blob = toBlob(d), timer;
+        var writing = h.createWritable().then(function (w) {
+          return w.write(blob).then(function () { return w.close(); }, function (e) {
+            return (w.abort ? w.abort() : Promise.resolve())["catch"](function () {}).then(function () { throw e; });
+          });
+        });
+        var slow = new Promise(function (_, rej) { timer = setTimeout(function () { rej(new Error("writing took more than 20 seconds")); }, 20000); });
+        return Promise.race([writing, slow]).then(function () { clearTimeout(timer); }, function (e) {
+          // The folder was chosen but writing there failed (security software, a synced or protected
+          // folder, a browser rule). Never lose the file: download it under the chosen name instead.
+          clearTimeout(timer);
+          browserDownload(h.name, blob);
+          t.where = "your Downloads folder";
+          t.note = "Couldn't write to the folder you chose (" + ((e && (e.name && e.name !== "Error" ? e.name + ": " : "") + (e.message || e)) || "unknown error") + ").";
+          if (window.console) console.warn("[save] write failed", e);
+        });
       } };
+      return t;
     }, function (err) {
       if (err && err.name === "AbortError" && Date.now() - asked > 700) return null;   // the person closed it
       return fallback("The browser's Save window didn't open, so it goes to your Downloads folder.");
@@ -3311,7 +3327,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     return Promise.resolve({ name:name, direct:true, write:function (bytes) { browserDownload(name, bytes); return Promise.resolve(); } });
   }
   var picReadyUrl = null;
-  function picReady(bytes, name, n) {
+  function picReady(bytes, name, n, message) {
     if (picReadyUrl) { URL.revokeObjectURL(picReadyUrl); picReadyUrl = null; }
     var box = $("picReady");
     $("picCancel").textContent = bytes ? "Close" : "Cancel";
@@ -3319,7 +3335,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     picReadyUrl = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
     $("picReadyDl").href = $("picReadyOpen").href = picReadyUrl;
     $("picReadyDl").setAttribute("download", name);
-    $("picReadyText").textContent = name + " is ready (" + n + (n === 1 ? " page, " : " pages, ") + Math.max(1, Math.round(bytes.length / 1024)) + " KB).";
+    $("picReadyText").textContent = message || (name + " is ready (" + n + (n === 1 ? " page, " : " pages, ") + Math.max(1, Math.round(bytes.length / 1024)) + " KB).");
+    $("picReadyHint").hidden = !!message;
     box.hidden = false;
   }
 
@@ -3337,7 +3354,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       if (action === "download" || action === "saveas") {
         return t.write(bytes).then(function () {
           if (t.direct) { picReady(bytes, t.name, n); return; }   // keep the dialog: the link is the fallback
-          closePicDialog(); say("Saved " + t.name + " (" + n + (n === 1 ? " page" : " pages") + ") to " + (t.where || "your computer") + ".");
+          // Saved through the Save window: keep the dialog open and say where, because the editor's
+          // status bar is not visible from the home page.
+          picReady(bytes, t.name, n, "Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : ""));
+          say("Saved " + t.name + " to " + (t.where || "your computer") + ".");
         });
       }
       if (picMode === "append") {
@@ -3424,7 +3444,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261209-1530";
+  var BUILD = "20261209-1610";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
