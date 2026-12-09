@@ -218,6 +218,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .bgrow{margin:8px 0 0}
 .bgrow[hidden]{display:none}
 .sigerr{color:var(--danger);font-size:13px;margin:10px 0 0}
+.picready{display:flex;flex-direction:column;gap:6px;margin:12px 0 0;padding:12px;border:1px solid var(--line,#d9dde5);border-radius:10px;font-size:13px}
+.picready[hidden]{display:none}
+.picready-ops{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.picready-ops a{text-decoration:none}
 .picmodal{width:min(560px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column}
 .piclist{flex:1 1 auto;overflow-y:auto;max-height:46vh;min-height:64px;border:1px solid var(--line);border-radius:8px;
   margin:0 0 10px;padding:6px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
@@ -777,6 +781,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         <select id="picMargin"><option value="0">None</option><option value="20" selected>Small</option><option value="40">Large</option></select></label>
     </div>
     <p class="sigerr" id="picErr" hidden></p>
+    <div class="picready" id="picReady" hidden role="status">
+      <b id="picReadyText">Your PDF is ready.</b>
+      <span>If it didn't download by itself, tap Download.</span>
+      <span class="picready-ops"><a class="btn primary sm" id="picReadyDl" download>Download</a><a class="btn sm" id="picReadyOpen" target="_blank" rel="noopener">Open PDF</a></span>
+    </div>
     <div class="modal-ops">
       <button class="btn" id="picCancel">Cancel</button>
       <button class="btn" id="picDownload">Download PDF</button>
@@ -3190,12 +3199,13 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       row.appendChild(ops); box.appendChild(row);
     });
     $("picUse").disabled = $("picDownload").disabled = !pics.length;
+    if (!$("picReady").hidden) picReady(null);   // the list changed: that PDF is out of date
   }
 
   function openPicDialog(mode, files) {
     if (!PDFLib) { alertBad("The PDF engine did not load. Check your connection and reload."); return; }
     if (mode === "append" && !pdfDoc) mode = "new";
-    picMode = mode; picError("");
+    picMode = mode; picError(""); picReady(null);
     pics.forEach(function (it) { URL.revokeObjectURL(it.url); }); pics = [];
     $("picTitle").textContent = mode === "append" ? "Add images as pages" : "JPG to PDF";
     $("picUse").textContent = mode === "append" ? "Add pages" : "Open in editor";
@@ -3205,7 +3215,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (files && files.length) addPics(files); else $("filePics").click();
   }
   function closePicDialog() {
-    $("picScrim").hidden = true;
+    $("picScrim").hidden = true; picReady(null);
     pics.forEach(function (it) { URL.revokeObjectURL(it.url); }); pics = [];
   }
 
@@ -3256,18 +3266,42 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     });
   }
 
+  // Where "Download PDF" goes. Chrome/Edge on a computer can show their own Save dialog (folder and
+  // name), and it has to open straight after the click, so it is asked first. Everywhere else (phones,
+  // Safari, in-app browsers) there is no such dialog: download at once under a fixed name, then keep a
+  // real link on screen, because some browsers block a download that starts seconds after the tap.
+  function picSaveTarget() {
+    var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
+    if (downloads || (typeof window.showSaveFilePicker === "function" && !inFrame)) return chooseSaveTarget("images.pdf");
+    return Promise.resolve({ name:"images.pdf", direct:true, write:function (bytes) { browserDownload("images.pdf", bytes); return Promise.resolve(); } });
+  }
+  var picReadyUrl = null;
+  function picReady(bytes, name, n) {
+    if (picReadyUrl) { URL.revokeObjectURL(picReadyUrl); picReadyUrl = null; }
+    var box = $("picReady");
+    $("picCancel").textContent = bytes ? "Close" : "Cancel";
+    if (!bytes) { box.hidden = true; return; }
+    picReadyUrl = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
+    $("picReadyDl").href = $("picReadyOpen").href = picReadyUrl;
+    $("picReadyDl").setAttribute("download", name);
+    $("picReadyText").textContent = name + " is ready (" + n + (n === 1 ? " page, " : " pages, ") + Math.max(1, Math.round(bytes.length / 1024)) + " KB).";
+    box.hidden = false;
+  }
+
   function runPics(action) {
     if (!pics.length) { picError("Add at least one image."); return; }
     var btns = [$("picUse"), $("picDownload")];
     btns.forEach(function (b) { b.disabled = true; });
     picError(""); say("Making the PDF…");
     var n = pics.length;
-    var target = action === "download" ? chooseSaveTarget("images.pdf") : Promise.resolve(true);
+    picReady(null);
+    var target = action === "download" ? picSaveTarget() : Promise.resolve(true);
     target.then(function (t) {
       if (!t) { btns.forEach(function (b) { b.disabled = false; }); say("Save cancelled."); return; }
       return picsToPdf().then(function (bytes) {
       if (action === "download") {
         return t.write(bytes).then(function () {
+          if (t.direct) { picReady(bytes, t.name, n); return; }   // keep the dialog: the link is the fallback
           closePicDialog(); say("Saved " + t.name + " (" + n + (n === 1 ? " page)." : " pages)."));
         });
       }
@@ -3354,7 +3388,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261208-2133";
+  var BUILD = "20261209-0950";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
