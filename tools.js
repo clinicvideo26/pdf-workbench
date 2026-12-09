@@ -1110,9 +1110,14 @@
   // ======================= UI =======================
   function saveBlob(blob, name, types) {
     if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
+      var asked = Date.now();
       return window.showSaveFilePicker({ suggestedName:name, types:types }).then(function (h) {
         return h.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); }).then(function () { return h.name; });
-      }, function (e) { if (e && e.name === "AbortError") return null; return plain(); });
+      }, function (e) {
+        // An instant "cancel" means the Save window never opened (some Chrome set-ups): save it anyway.
+        if (e && e.name === "AbortError" && Date.now() - asked > 700) return null;
+        return plain().then(function (n) { return n + " (Chrome didn't open its Save window, so it went to your Downloads folder)"; });
+      });
     }
     return plain();
     function plain() {

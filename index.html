@@ -2191,6 +2191,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var native = typeof window.showSaveFilePicker === "function";
     var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
     if (native && !inFrame) {
+      var asked = Date.now();
       return window.showSaveFilePicker({
         suggestedName:suggested,
         types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }]
@@ -2199,8 +2200,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
           return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); });
         } };
       }, function (err) {
-        if (err && err.name === "AbortError") return null;      // user closed the dialog
-        return askName(suggested);                               // blocked (policy, iframe): our own box
+        // A real cancel takes the person a moment; an instant AbortError means the window never opened.
+        if (err && err.name === "AbortError" && Date.now() - asked > 700) return null;   // user closed the dialog
+        return askName(suggested);                               // blocked (policy, iframe, never shown): our own box
       });
     }
     return askName(suggested);
@@ -3401,7 +3403,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261209-1000";
+  var BUILD = "20261209-1050";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();

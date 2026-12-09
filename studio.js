@@ -795,9 +795,16 @@
       status(direct === true ? "Downloaded " + name + " to your Downloads folder." : "Saved " + name);
     };
     if (direct !== true && typeof window.showSaveFilePicker === "function" && window.self === window.top) {
+      var asked = Date.now();
       window.showSaveFilePicker({ suggestedName:name, types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }] })
         .then(function (h) { return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); }).then(function () { name = h.name; done(); }); },
-              function (e) { if (e && e.name === "AbortError") status("Save cancelled."); else plain(); });
+              function (e) {
+                // Some Chrome set-ups close the Save window before it is shown and report it as a cancel.
+                // Nobody cancels within a fraction of a second, so an instant "cancel" means it never opened.
+                if (e && e.name === "AbortError" && Date.now() - asked > 700) { status("Save cancelled."); return; }
+                direct = true; plain();
+                if (e && e.name === "AbortError") status("Chrome didn't open its Save window, so " + name + " went to your Downloads folder.");
+              });
       return;
     }
     plain();
