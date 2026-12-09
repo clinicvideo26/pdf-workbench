@@ -794,10 +794,16 @@
       if (tab === "invoice") commitInvoice();
       status(direct === true ? "Downloaded " + name + " to your Downloads folder." : "Saved " + name);
     };
-    // "Save as…": the file name from the page's own box, then a normal download (the browser's Save
-    // window is not used: on some Windows set-ups it never opens).
-    if (direct !== true && window.PW && window.PW.askFileName) {
-      window.PW.askFileName(name, ".pdf").then(function (n) { if (!n) { status("Save cancelled."); return; } name = n; direct = true; plain(); });
+    // "Save as…": the browser's Save window (folder and name); a name box plus a normal download if it can't open.
+    if (direct !== true && window.PW && window.PW.pickSaveTarget) {
+      window.PW.pickSaveTarget(name, ".pdf", "application/pdf", "PDF document").then(function (t) {
+        if (!t) { status("Save cancelled."); return; }
+        return t.write(bytes).then(function () {
+          name = t.name;
+          if (tab === "invoice") commitInvoice();
+          status("Saved " + name + " to " + t.where + "." + (t.note ? " " + t.note : ""));
+        });
+      })["catch"](function (e) { status("Could not save: " + ((e && e.message) || e), true); });
       return;
     }
     plain();
@@ -1457,7 +1463,7 @@
         el("div", { "class":"st-actions" }, [
           el("div", { style:"flex-basis:100%" }, [el("div", { "class":"st-status", id:"stStatus" })]),
           el("button", { "class":"st-btn", type:"button", text:"Open in editor", title:"Add text, move things or annotate before saving", onclick:openInEditor }),
-          el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the file name", hidden:!(window.PW && window.PW.askFileName), onclick:download }),
+          el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the folder and file name", hidden:!(window.PW && window.PW.pickSaveTarget), onclick:download }),
           el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:function () { download(true); } })
         ])
       ])

@@ -1114,15 +1114,20 @@
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
     status("Downloaded " + name + " to your Downloads folder.");
   }
-  // "Save as…" asks for the file name in the page's own box, then downloads normally. The browser's
-  // Save window (showSaveFilePicker) is not used: on some Windows set-ups it never opens.
+  // "Download" goes straight to Downloads. "Save as…" opens the browser's Save window (folder and name),
+  // falling back to a name box plus a normal download if that window can't open.
+  var MIME = { ".pdf":"application/pdf", ".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
   function saveButtons(label, blob, name, types) {
     var out = [el("button", { "class":"st-btn primary", type:"button", text:label, onclick:function () { directDownload(blob(), name); } })];
-    if (window.PW && window.PW.askFileName) {
-      var ext = (/\.[a-z0-9]+$/i.exec(name) || [".pdf"])[0];
-      out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the file name", onclick:function () {
+    if (window.PW && window.PW.pickSaveTarget) {
+      var ext = ((/\.[a-z0-9]+$/i.exec(name) || [".pdf"])[0]).toLowerCase();
+      var desc = ext === ".docx" ? "Word document" : "PDF document";
+      out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the folder and file name", onclick:function () {
         var b = blob();
-        window.PW.askFileName(name, ext).then(function (n) { if (n) directDownload(b, n); else status("Save cancelled."); });
+        window.PW.pickSaveTarget(name, ext, MIME[ext] || b.type, desc).then(function (t) {
+          if (!t) { status("Save cancelled."); return; }
+          return t.write(b).then(function () { status("Saved " + t.name + " to " + t.where + "." + (t.note ? " " + t.note : "")); });
+        })["catch"](function (e) { status("Could not save: " + ((e && e.message) || e), true); });
       } }));
     }
     return out;
