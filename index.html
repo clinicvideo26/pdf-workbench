@@ -788,7 +788,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     </div>
     <div class="modal-ops">
       <button class="btn" id="picCancel">Cancel</button>
-      <button class="btn" id="picSaveAs" hidden title="Choose the folder and file name">Save as…</button>
+      <button class="btn" id="picSaveAs" hidden title="Choose the file name">Save as…</button>
       <button class="btn" id="picDownload">Download PDF</button>
       <button class="btn primary" id="picUse">Open in editor</button>
     </div>
@@ -848,9 +848,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
 <div class="scrim" id="saveScrim" hidden>
   <div class="modal">
-    <h2>Save your PDF</h2>
+    <h2>Save your file</h2>
     <label class="field"><span>File name</span><input type="text" id="saveName" spellcheck="false" autocomplete="off"></label>
-    <p class="hint" style="margin-top:6px">It goes to your browser's Downloads folder. To pick a folder every time, turn on "Ask where to save each file" in your browser's download settings.</p>
+    <p class="hint" style="margin-top:6px">It downloads under this name to your Downloads folder. To choose the folder each time, turn on "Ask where to save each file before downloading" in your browser's settings (Chrome: Settings, Downloads; Edge: Settings, Downloads, "Ask me where to save each file").</p>
     <div class="modal-ops">
       <button class="btn" type="button" id="saveCancel">Cancel</button>
       <button class="btn primary" type="button" id="saveGo">Save</button>
@@ -2188,36 +2188,27 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
           });
       } });
     }
-    var native = typeof window.showSaveFilePicker === "function";
-    var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
-    if (native && !inFrame) {
-      var asked = Date.now();
-      return window.showSaveFilePicker({
-        suggestedName:suggested,
-        types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }]
-      }).then(function (h) {
-        return { name:h.name, write:function (bytes) {
-          return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); });
-        } };
-      }, function (err) {
-        // A real cancel takes the person a moment; an instant AbortError means the window never opened.
-        if (err && err.name === "AbortError" && Date.now() - asked > 700) return null;   // user closed the dialog
-        return askName(suggested);                               // blocked (policy, iframe, never shown): our own box
-      });
-    }
+    // No showSaveFilePicker: on some Windows set-ups it never shows its window (Chrome and Edge alike)
+    // and reports a cancel, so the file was never saved. Our own name box plus a normal download works
+    // everywhere; people who want to choose the folder turn on their browser's "Ask where to save".
     return askName(suggested);
   }
-  function askName(suggested) {
+  // Any file type: `ext` like ".docx" (default ".pdf"). Resolves to the cleaned name, or null if cancelled.
+  function askFileName(suggested, ext) {
+    ext = ext || ".pdf";
+    var dot = new RegExp("\\" + ext.replace(/[^.a-z0-9]/gi, "") + "$", "i");
+    var clean = function (n) {
+      n = (n || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || suggested;
+      return dot.test(n) ? n : n + ext;
+    };
     return new Promise(function (resolve) {
       var box = $("saveName"); box.value = suggested;
       $("saveScrim").hidden = false;
-      setTimeout(function () { box.focus(); box.setSelectionRange(0, suggested.replace(/\.pdf$/i, "").length); }, 30);
+      setTimeout(function () { box.focus(); box.setSelectionRange(0, suggested.replace(dot, "").length); }, 30);
       function done(ok) {
         $("saveScrim").hidden = true;
         $("saveGo").onclick = $("saveCancel").onclick = box.onkeydown = $("saveScrim").onpointerdown = null;
-        if (!ok) { resolve(null); return; }
-        var n = pdfName(box.value, suggested);
-        resolve({ name:n, write:function (bytes) { browserDownload(n, bytes); return Promise.resolve(); } });
+        resolve(ok ? clean(box.value) : null);
       }
       $("saveGo").onclick = function () { done(true); };
       $("saveCancel").onclick = function () { done(false); };
@@ -2226,6 +2217,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
       };
       $("saveScrim").onpointerdown = function (e) { if (e.target === this) done(false); };
+    });
+  }
+  function askName(suggested) {
+    return askFileName(suggested, ".pdf").then(function (n) {
+      return n && { name:n, write:function (bytes) { browserDownload(n, bytes); return Promise.resolve(); } };
     });
   }
 
@@ -3270,14 +3266,10 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     });
   }
 
-  // Where "Download PDF" goes. Chrome/Edge on a computer can show their own Save dialog (folder and
-  // name), and it has to open straight after the click, so it is asked first. Everywhere else (phones,
-  // Safari, in-app browsers) there is no such dialog: download at once under a fixed name, then keep a
-  // real link on screen, because some browsers block a download that starts seconds after the tap.
-  function canPickFolder() {
-    var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
-    return !downloads && typeof window.showSaveFilePicker === "function" && !inFrame;
-  }
+  // Where "Download PDF" goes: straight to Downloads under a fixed name, then a real link stays on
+  // screen, because some browsers (phones, in-app) block a download that starts seconds after the tap.
+  // "Save as…" asks for the file name first.
+  function canPickFolder() { return !downloads; }   // "Save as…" = choose the file name (our box), then a normal download
   // One photo: named after it. Several: dated, so a second PDF never lands as "photos (1).pdf".
   function picFileName() {
     if (pics.length === 1) return pdfName((pics[0].name || "").replace(/\.[a-z0-9]+$/i, ""), "photo.pdf");
@@ -3403,7 +3395,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261209-1050";
+  var BUILD = "20261209-1200";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3447,6 +3439,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     readFile:function (f) { return readFile(f); },
     home:function () { showLanding(); },
     build:BUILD,
+    askFileName:function (suggested, ext) { return askFileName(suggested, ext); },
     say:function (m, bad) { say(m, bad); }
   };
   function showEditor() {

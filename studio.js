@@ -794,17 +794,10 @@
       if (tab === "invoice") commitInvoice();
       status(direct === true ? "Downloaded " + name + " to your Downloads folder." : "Saved " + name);
     };
-    if (direct !== true && typeof window.showSaveFilePicker === "function" && window.self === window.top) {
-      var asked = Date.now();
-      window.showSaveFilePicker({ suggestedName:name, types:[{ description:"PDF document", accept:{ "application/pdf":[".pdf"] } }] })
-        .then(function (h) { return h.createWritable().then(function (w) { return w.write(new Blob([bytes], { type:"application/pdf" })).then(function () { return w.close(); }); }).then(function () { name = h.name; done(); }); },
-              function (e) {
-                // Some Chrome set-ups close the Save window before it is shown and report it as a cancel.
-                // Nobody cancels within a fraction of a second, so an instant "cancel" means it never opened.
-                if (e && e.name === "AbortError" && Date.now() - asked > 700) { status("Save cancelled."); return; }
-                direct = true; plain();
-                if (e && e.name === "AbortError") status("Chrome didn't open its Save window, so " + name + " went to your Downloads folder.");
-              });
+    // "Save as…": the file name from the page's own box, then a normal download (the browser's Save
+    // window is not used: on some Windows set-ups it never opens).
+    if (direct !== true && window.PW && window.PW.askFileName) {
+      window.PW.askFileName(name, ".pdf").then(function (n) { if (!n) { status("Save cancelled."); return; } name = n; direct = true; plain(); });
       return;
     }
     plain();
@@ -1464,7 +1457,7 @@
         el("div", { "class":"st-actions" }, [
           el("div", { style:"flex-basis:100%" }, [el("div", { "class":"st-status", id:"stStatus" })]),
           el("button", { "class":"st-btn", type:"button", text:"Open in editor", title:"Add text, move things or annotate before saving", onclick:openInEditor }),
-          el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the folder and file name", hidden:!(typeof window.showSaveFilePicker === "function" && window.self === window.top), onclick:download }),
+          el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the file name", hidden:!(window.PW && window.PW.askFileName), onclick:download }),
           el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:function () { download(true); } })
         ])
       ])

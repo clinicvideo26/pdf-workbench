@@ -1108,35 +1108,21 @@
   }
 
   // ======================= UI =======================
-  function saveBlob(blob, name, types) {
-    if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
-      var asked = Date.now();
-      return window.showSaveFilePicker({ suggestedName:name, types:types }).then(function (h) {
-        return h.createWritable().then(function (w) { return w.write(blob).then(function () { return w.close(); }); }).then(function () { return h.name; });
-      }, function (e) {
-        // An instant "cancel" means the Save window never opened (some Chrome set-ups): save it anyway.
-        if (e && e.name === "AbortError" && Date.now() - asked > 700) return null;
-        return plain().then(function (n) { return n + " (Chrome didn't open its Save window, so it went to your Downloads folder)"; });
-      });
-    }
-    return plain();
-    function plain() {
-      var url = URL.createObjectURL(blob), a = el("a", { href:url, download:name });
-      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-      return Promise.resolve(name);
-    }
-  }
   // Plain download straight to the Downloads folder: works in every browser, no dialog to miss.
   function directDownload(blob, name) {
     var url = URL.createObjectURL(blob), a = el("a", { href:url, download:name });
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
     status("Downloaded " + name + " to your Downloads folder.");
   }
+  // "Save as…" asks for the file name in the page's own box, then downloads normally. The browser's
+  // Save window (showSaveFilePicker) is not used: on some Windows set-ups it never opens.
   function saveButtons(label, blob, name, types) {
     var out = [el("button", { "class":"st-btn primary", type:"button", text:label, onclick:function () { directDownload(blob(), name); } })];
-    if (typeof window.showSaveFilePicker === "function" && window.self === window.top) {
-      out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the folder and file name", onclick:function () {
-        saveBlob(blob(), name, types).then(function (n) { status(n ? "Saved " + n : "Save cancelled."); }, function (e) { status("Could not save: " + (e.message || e), true); });
+    if (window.PW && window.PW.askFileName) {
+      var ext = (/\.[a-z0-9]+$/i.exec(name) || [".pdf"])[0];
+      out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the file name", onclick:function () {
+        var b = blob();
+        window.PW.askFileName(name, ext).then(function (n) { if (n) directDownload(b, n); else status("Save cancelled."); });
       } }));
     }
     return out;
