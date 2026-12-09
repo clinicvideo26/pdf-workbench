@@ -797,7 +797,7 @@
     // "Save as…": the browser's Save window (folder and name); a name box plus a normal download if it can't open.
     if (direct !== true && window.PW && window.PW.pickSaveTarget) {
       window.PW.pickSaveTarget(name, ".pdf", "application/pdf", "PDF document").then(function (t) {
-        if (!t) { status("Save cancelled."); return; }
+        if (!t) { status(window.PW.saveCancelled || "Save cancelled."); return; }
         return t.write(bytes).then(function () {
           name = t.name;
           if (tab === "invoice") commitInvoice();

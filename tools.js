@@ -1125,7 +1125,7 @@
       out.push(el("button", { "class":"st-btn", type:"button", text:"Save as…", title:"Choose the folder and file name", onclick:function () {
         var b = blob();
         window.PW.pickSaveTarget(name, ext, MIME[ext] || b.type, desc).then(function (t) {
-          if (!t) { status("Save cancelled."); return; }
+          if (!t) { status(window.PW.saveCancelled || "Save cancelled."); return; }
           return t.write(b).then(function () { status("Saved " + t.name + " to " + t.where + "." + (t.note ? " " + t.note : "")); });
         })["catch"](function (e) { status("Could not save: " + ((e && e.message) || e), true); });
       } }));

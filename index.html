@@ -218,6 +218,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .bgrow{margin:8px 0 0}
 .bgrow[hidden]{display:none}
 .sigerr{color:var(--danger);font-size:13px;margin:10px 0 0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;max-width:min(560px,calc(100vw - 32px));padding:12px 16px;border-radius:10px;background:#16352b;color:#fff;font-size:14px;line-height:1.4;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+.toast.bad{background:#5a1f1f}
+.toast[hidden]{display:none}
 .picready{display:flex;flex-direction:column;gap:6px;margin:12px 0 0;padding:12px;border:1px solid var(--line,#d9dde5);border-radius:10px;font-size:13px}
 .picready[hidden]{display:none}
 .picready-ops{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
@@ -846,6 +849,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   </div>
 </div>
 
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
 <div class="scrim" id="saveScrim" hidden>
   <div class="modal">
     <h2>Save your file</h2>
@@ -895,6 +900,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   var DRAGS = { highlight:1, underline:1, strike:1, rect:1, ellipse:1, line:1, arrow:1, whiteout:1, draw:1 };
 
   function say(m, bad) { $("statusText").textContent = m; $("dot").className = "dot" + (bad ? " off" : ""); }
+  // A message that is visible wherever the person is (the editor's status bar is hidden on the home page).
+  var toastTimer = null;
+  function toast(m, bad) {
+    var t = $("toast"); t.textContent = m; t.classList.toggle("bad", !!bad); t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 12000 : 7000);
+  }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) {
     return { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]; }); }
 
@@ -2190,11 +2201,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     }
     return pickSaveTarget(suggested, ".pdf", "application/pdf", "PDF document");
   }
-  // "Save as": the browser's own Save window, so the person picks the folder and the name. It opens in
-  // Downloads the first time and then in the folder last used. If the window can't be shown (no
+  // "Save as": the browser's own Save window, so the person picks the folder and the name. If the
+  // window can't be shown (no
   // support, inside a frame, blocked) or closes by itself at once, fall back to our name box plus a
   // normal download, so the file is never silently lost. Resolves to { name, where, write(data) } or
   // null when the person cancels. `data` may be bytes or a Blob.
+  var SAVE_CANCELLED = "Save cancelled. If you did click Save: a file with that name may be open in Word or a PDF viewer, so Windows won\u2019t let it be replaced. Close that file or choose a different name, then try again.";
   function pickSaveTarget(suggested, ext, mime, desc) {
     ext = ext || ".pdf"; mime = mime || "application/pdf";
     var inFrame = false; try { inFrame = window.self !== window.top; } catch (e) { inFrame = true; }
@@ -2207,7 +2219,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (typeof window.showSaveFilePicker !== "function" || inFrame) return fallback("");
     var accept = {}; accept[mime] = [ext];
     var asked = Date.now();
-    var opts = { suggestedName:suggested, id:"pdfworkbench", startIn:"downloads", types:[{ description:desc || "File", accept:accept }] };
+    // No `id` / `startIn`: with them, Chrome on Windows refused every save after the first one in a
+    // session (seen on the owner's PC). Without them Chrome opens in the folder it last used for this site.
+    var opts = { suggestedName:suggested, types:[{ description:desc || "File", accept:accept }] };
     var open = function (o) { return window.showSaveFilePicker(o); };
     return open(opts)["catch"](function (err) {
       // a browser that doesn't know one of the options: try once with just the name
@@ -2274,11 +2288,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     if (busy) { say("Still working on the last step. Try again in a moment."); return; }
     busy = true;
     chooseSaveTarget($("outName").value || "edited.pdf").then(function (t) {
-      if (!t) { busy = false; say("Save cancelled."); return; }
+      if (!t) { busy = false; say(SAVE_CANCELLED); toast(SAVE_CANCELLED); return; }
       $("outName").value = t.name;
       say("Building the file…");
       return build().then(function (bytes) { return t.write(bytes); })
-        .then(function () { busy = false; say("Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : "")); });
+        .then(function () { busy = false; var m = "Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : ""); say(m); toast(m, !!t.note); });
     })["catch"](function (e) {
       busy = false;
       if (e && e.cancelled) say("Save cancelled.");
@@ -3242,8 +3256,37 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       ops.appendChild(ic("\u2715", "Remove", function () { URL.revokeObjectURL(it.url); pics.splice(i, 1); paintPics(); }));
       row.appendChild(ops); box.appendChild(row);
     });
-    $("picUse").disabled = $("picDownload").disabled = $("picSaveAs").disabled = !pics.length;
+    $("picUse").disabled = !pics.length;
     if (!$("picReady").hidden) picReady(null);   // the list changed: that PDF is out of date
+    schedulePrebuild();
+  }
+  // The PDF is built as soon as the photos (or page settings) change, so "Save as" can write it the
+  // moment the Save window returns, exactly like PDF to Word. Building it after the Save window had
+  // returned left a gap of seconds, and on some Windows PCs the write after that gap was lost.
+  var picBuilt = null, prebuildTimer = null;
+  function picKey() {
+    return pics.map(function (it) { return it.url + ":" + (it.rot || 0); }).join("|") + "#" + $("picSize").value + $("picOrient").value + $("picMargin").value;
+  }
+  function picBuiltBytes() { return picBuilt && picBuilt.key === picKey() ? picBuilt.bytes : null; }
+  function setPicSaveButtons() {
+    var ready = !!picBuiltBytes();
+    $("picDownload").disabled = $("picSaveAs").disabled = !ready;
+    $("picDownload").textContent = pics.length && !ready ? "Preparing…" : "Download PDF";
+  }
+  function prebuildPics() {
+    if (!pics.length) { picBuilt = null; setPicSaveButtons(); return Promise.resolve(null); }
+    var k = picKey();
+    if (picBuilt && picBuilt.key === k) return picBuilt.promise;
+    var e = { key:k, bytes:null };
+    e.promise = picsToPdf().then(function (b) { e.bytes = b; if (picBuilt === e) setPicSaveButtons(); return b; },
+      function (err) { if (picBuilt === e) { picBuilt = null; setPicSaveButtons(); picError("Could not make the PDF: " + ((err && err.message) || err)); } throw err; });
+    picBuilt = e; setPicSaveButtons();
+    return e.promise;
+  }
+  function schedulePrebuild() {
+    setPicSaveButtons();
+    clearTimeout(prebuildTimer);
+    prebuildTimer = setTimeout(function () { prebuildPics()["catch"](function () {}); }, 250);
   }
 
   function openPicDialog(mode, files) {
@@ -3347,17 +3390,20 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     picError(""); say("Making the PDF…");
     var n = pics.length;
     picReady(null);
-    var target = action === "download" || action === "saveas" ? picSaveTarget(action === "saveas") : Promise.resolve(true);
+    var saving = action === "download" || action === "saveas";
+    var ready = saving ? picBuiltBytes() : null;
+    if (saving && !ready) { btns.forEach(function (b) { b.disabled = false; }); setPicSaveButtons(); say("Still preparing the PDF…"); return; }
+    var target = saving ? picSaveTarget(action === "saveas") : Promise.resolve(true);
     target.then(function (t) {
-      if (!t) { btns.forEach(function (b) { b.disabled = false; }); say("Save cancelled."); return; }
-      return picsToPdf().then(function (bytes) {
+      if (!t) { btns.forEach(function (b) { b.disabled = false; }); setPicSaveButtons(); say(SAVE_CANCELLED); if (action === "saveas") picError(SAVE_CANCELLED); return; }
+      return (ready ? Promise.resolve(ready) : picsToPdf()).then(function (bytes) {
       if (action === "download" || action === "saveas") {
         return t.write(bytes).then(function () {
           if (t.direct) { picReady(bytes, t.name, n); return; }   // keep the dialog: the link is the fallback
-          // Saved through the Save window: keep the dialog open and say where, because the editor's
-          // status bar is not visible from the home page.
-          picReady(bytes, t.name, n, "Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : ""));
-          say("Saved " + t.name + " to " + (t.where || "your computer") + ".");
+          // Saved through the Save window: close the dialog and say where, in a message that shows on
+          // the home page too (the editor's status bar is hidden there).
+          var msg = "Saved " + t.name + " (" + n + (n === 1 ? " page" : " pages") + ") to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : "");
+          closePicDialog(); say(msg); toast(msg, !!t.note);
         });
       }
       if (picMode === "append") {
@@ -3383,7 +3429,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       });
     })["catch"](function (e) {
       busy = false; picError("Could not make the PDF: " + (e.message || e)); say("Could not make the PDF.", true);
-    }).then(function () { btns.forEach(function (b) { b.disabled = !pics.length; }); });
+    }).then(function () { $("picUse").disabled = !pics.length; setPicSaveButtons(); });
   }
 
   $("picAdd").addEventListener("click", function () { $("filePics").click(); });
@@ -3393,6 +3439,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   $("picUse").addEventListener("click", function () { runPics("open"); });
   $("picDownload").addEventListener("click", function () { runPics("download"); });
   $("picSaveAs").addEventListener("click", function () { runPics("saveas"); });
+  ["picSize", "picOrient", "picMargin"].forEach(function (id) { $(id).addEventListener("change", schedulePrebuild); });
   Array.prototype.forEach.call(document.querySelectorAll("[data-pics]"), function (b) {
     b.addEventListener("click", function (e) { e.preventDefault(); openPicDialog("new"); });
   });
@@ -3444,7 +3491,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261209-1610";
+  var BUILD = "20261209-1800";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3490,6 +3537,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     build:BUILD,
     askFileName:function (suggested, ext) { return askFileName(suggested, ext); },
     pickSaveTarget:function (suggested, ext, mime, desc) { return pickSaveTarget(suggested, ext, mime, desc); },
+    saveCancelled:SAVE_CANCELLED,
     say:function (m, bad) { say(m, bad); }
   };
   function showEditor() {
