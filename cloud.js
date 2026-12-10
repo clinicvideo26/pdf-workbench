@@ -248,7 +248,7 @@
   }
 
   // ---------------- company profile (bank details, logo, signature, stamp) ----------------
-  var IMG_KEYS = ["logo", "signature", "stamp", "custom"];
+  var IMG_KEYS = ["logo", "signature", "stamp", "custom", "signature2", "signature3", "signature4"];
   var SENSITIVE = ["bankName", "bankAcName", "bankAc", "bankIfsc", "bankBranch", "upi", "gstin", "pan", "name"];
   var lastSaved = {};
   function sid(id) { return !id || id === "main" ? "profile" : "profile__" + id; }

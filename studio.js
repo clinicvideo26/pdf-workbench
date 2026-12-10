@@ -119,6 +119,8 @@
   var DEFAULT_PROFILE = {
     name:"", tagline:"", address:"", state:"", phone:"", email:"", website:"", gstin:"", pan:"", cin:"",
     pin:"", color:"#0f7b5f", design:"modern", logo:null, signature:null, stamp:null, signName:"", signTitle:"Authorised Signatory",
+    signature2:null, signName2:"", signTitle2:"Director", signature3:null, signName3:"", signTitle3:"Director",
+    signature4:null, signName4:"", signTitle4:"Director", signerCount:1,
     bankName:"", bankAcName:"", bankAc:"", bankIfsc:"", bankBranch:"", upi:"", custom:null, customTop:140, customBottom:80,
     allPages:true, logoScale:100, logoDX:0, logoDY:0, logoBox:true, hideName:false, nameDX:0, nameDY:0, addrDX:0, addrDY:0
   };
@@ -208,7 +210,9 @@
   }
   function prepImages(ctx, designOverride) {
     return Promise.all([embedImg(ctx, "logo", profile.logo), embedImg(ctx, "signature", profile.signature),
-                        embedImg(ctx, "stamp", profile.stamp)]).then(function () {
+                        embedImg(ctx, "stamp", profile.stamp),
+                        embedImg(ctx, "signature2", profile.signature2), embedImg(ctx, "signature3", profile.signature3),
+                        embedImg(ctx, "signature4", profile.signature4)]).then(function () {
       if ((designOverride || profile.design) !== "custom" || !profile.custom) return;
       var c = profile.custom;
       if (c.kind === "pdf") {
@@ -275,6 +279,19 @@
     page.drawImage(img, { x:x, y:page.getHeight() - y - h, width:w, height:h });
     return { w:w, h:h, x:x };
   }
+  // signatories: slot 1 is the original signature/signName/signTitle; slots 2-4 are other directors
+  var MAX_SIGNERS = 4;
+  function signKey(i, base) { return i === 1 ? base : base + i; }
+  function signer(i) {
+    return { i:i, img:signKey(i, "signature"), name:profile[signKey(i, "signName")] || "", title:profile[signKey(i, "signTitle")] || "",
+             has:!!profile[signKey(i, "signature")] };
+  }
+  function signerSlots() {
+    var n = Math.max(1, Math.min(MAX_SIGNERS, +profile.signerCount || 1));
+    for (var i = 2; i <= MAX_SIGNERS; i++) if (profile[signKey(i, "signature")] || profile[signKey(i, "signName")]) n = Math.max(n, i);
+    var out = []; for (i = 1; i <= n; i++) out.push(signer(i)); return out;
+  }
+  function letterSigns(i) { return !!letter[i === 1 ? "sign" : "sign" + i]; }
   // the logo, at the size and position the person chose (drag it on the preview, or use the size slider)
   var lastLogoRect = null;
   function drawLogo(ctx, page, x, y, maxW, maxH, align, opt) {
@@ -475,14 +492,29 @@
           lastRects[what] = { x:r.x, y:yy + dy, w:r.w, h:r.h, pg:pg };
           return r;
         }
-        if (letter.sign && ctx.imgs.signature) {
-          var gk = kz(letter.signScale);
-          sigH = placed("sign", ctx.imgs.signature, box.left, y, 140 * gk, 48 * gk).h;
-        }
-        if (letter.stamp && ctx.imgs.stamp) { var sk = kz(letter.stampScale); placed("stamp", ctx.imgs.stamp, box.left + 130, y - 8, 78 * sk, 78 * sk); }
+        // the chosen signatories side by side; with none chosen, the main signatory's name as before
+        var chosen = signerSlots().filter(function (sg) { return letterSigns(sg.i) && (sg.has || sg.name); });
+        var cols = chosen.length ? chosen : [signer(1)];
+        var colW = cols.length > 1 ? Math.min(200, W / cols.length) : W;
+        var gk = kz(letter.signScale), sdx = +letter.signDX || 0, sdy = +letter.signDY || 0, srect = null;
+        cols.forEach(function (sg, ci) {
+          var im = chosen.length ? ctx.imgs[sg.img] : null; if (!im) return;
+          var r = drawImg(page, im, box.left + ci * colW + sdx, y + sdy, Math.min(140 * gk, colW - 12), 48 * gk);
+          sigH = Math.max(sigH, r.h);
+          var rr = { x:r.x, y:y + sdy, w:r.w, h:r.h };
+          srect = srect ? { x:Math.min(srect.x, rr.x), y:Math.min(srect.y, rr.y), w:Math.max(srect.x + srect.w, rr.x + rr.w) - Math.min(srect.x, rr.x),
+                            h:Math.max(srect.y + srect.h, rr.y + rr.h) - Math.min(srect.y, rr.y) } : rr;
+        });
+        if (srect) { srect.pg = pg; lastRects.sign = srect; }
+        if (letter.stamp && ctx.imgs.stamp) { var sk = kz(letter.stampScale); placed("stamp", ctx.imgs.stamp, cols.length > 1 ? Math.min(box.left + colW * cols.length, box.right - 78 * sk) : box.left + 130, y - 8, 78 * sk, 78 * sk); }
         y += Math.max(sigH, 30) + 14;
-        if (profile.signName) { T(page, profile.signName, box.left, y, size, B); y += lh; }
-        if (profile.signTitle) { T(page, profile.signTitle, box.left, y, 9.5, F, GREY); y += 13; }
+        var ny = y;
+        cols.forEach(function (sg, ci) {
+          var cx = box.left + ci * colW, yy = ny, tw = cols.length > 1 ? colW - 10 : W;
+          if (sg.name) { wrap(sg.name, B, size, tw).forEach(function (l) { T(page, l, cx, yy, size, B); yy += lh; }); }
+          if (sg.title) { wrap(sg.title, F, 9.5, tw).forEach(function (l) { T(page, l, cx, yy, 9.5, F, GREY); yy += 13; }); }
+          y = Math.max(y, yy);
+        });
         // the company name is printed under the signatory unless the closing already names it
         var named = profile.name && closing.toLowerCase().replace(/\s+/g, " ").indexOf(profile.name.toLowerCase().replace(/\s+/g, " ")) >= 0;
         if (profile.name && !named) T(page, profile.name, box.left, y, 9.5, F, GREY);
@@ -1199,12 +1231,26 @@
       el("span", { "class":"st-hint", style:"margin:0", text:"Drag the logo, company name or address on the preview to move them." }),
       el("button", { "class":"st-btn small", type:"button", text:"Reset name and address positions", onclick:function () { profile.nameDX = 0; profile.nameDY = 0; profile.addrDX = 0; profile.addrDY = 0; onProfile(); } })
     ]));
-    f.appendChild(imageField("signature", "Signature", "A photo of a signature on white paper works; the paper is removed.", true));
     f.appendChild(imageField("stamp", "Company stamp or seal", null, true));
-    f.appendChild(el("div", { "class":"st-grid" }, [
-      field("Signatory name", bindText(profile, "signName", { placeholder:"R. Prasad" }, onProfile)),
-      field("Designation", bindText(profile, "signTitle", {}, onProfile))
-    ]));
+    f.appendChild(el("h3", { text:"Signatories" }));
+    f.appendChild(el("p", { "class":"st-hint", text:"Add each director who signs. When writing a letter you tick who signs it. Invoices use the first signatory." }));
+    var sl = signerSlots();
+    sl.forEach(function (sg) {
+      var i = sg.i, box = el("div", { style:"border:1px solid var(--line, #d8dcd6);border-radius:8px;padding:10px 12px;margin:10px 0" });
+      box.appendChild(imageField(signKey(i, "signature"), i === 1 ? "Signature (first signatory)" : "Signature", "A photo of a signature on white paper works; the paper is removed.", true));
+      box.appendChild(el("div", { "class":"st-grid" }, [
+        field("Signatory name", bindText(profile, signKey(i, "signName"), { placeholder:i === 1 ? "R. Prasad" : "Name" }, onProfile)),
+        field("Designation", bindText(profile, signKey(i, "signTitle"), {}, onProfile))
+      ]));
+      if (i > 1 && i === sl.length) box.appendChild(el("button", { "class":"st-btn small danger", type:"button", text:"Remove this signatory", onclick:function () {
+        profile[signKey(i, "signature")] = null; profile[signKey(i, "signName")] = ""; profile[signKey(i, "signTitle")] = "Director";
+        profile.signerCount = i - 1; letter["sign" + i] = false; saveLetter(); onProfile(); open("profile");
+      } }));
+      f.appendChild(box);
+    });
+    if (sl.length < MAX_SIGNERS) f.appendChild(el("button", { "class":"st-btn small", type:"button", text:"+ Add another director", onclick:function () {
+      profile.signerCount = sl.length + 1; onProfile(); open("profile");
+    } }));
     f.appendChild(el("h3", { text:"Bank details (for invoices)" }));
     f.appendChild(el("div", { "class":"st-grid" }, [
       field("Account name", bindText(profile, "bankAcName", { placeholder:"Same as company name" }, onProfile), "full"),
@@ -1322,16 +1368,25 @@
         field("Closing", bindText(letter, "closing", { multiline:true, rows:3, placeholder:"Yours sincerely,\nFor " + (profile.name || "Your Company Pvt Ltd") }, up), "full")
       ]));
       f.appendChild(el("p", { "class":"st-hint", text:"Press Enter for a new line. Your signature and stamp go below the closing." }));
-      f.appendChild(check("Add my signature", letter, "sign", up));
+      var slots = signerSlots();
+      if (slots.length === 1) f.appendChild(check("Add my signature", letter, "sign", up));
+      else {
+        f.appendChild(el("p", { "class":"st-hint", style:"margin:10px 0 2px", text:"Who signs this letter? Tick one or more." }));
+        slots.forEach(function (sg) {
+          var label = (sg.name || ("Signatory " + sg.i)) + (sg.title ? " (" + sg.title + ")" : "");
+          f.appendChild(check(label, letter, sg.i === 1 ? "sign" : "sign" + sg.i, up));
+        });
+      }
       f.appendChild(check("Add the company stamp", letter, "stamp", up));
-      if (profile.signature || profile.stamp) {
+      var anySig = slots.some(function (sg) { return sg.has; });
+      if (anySig || profile.stamp) {
         var sizeSlider = function (label, key) {
           var r = el("input", { type:"range", min:50, max:250, step:5, value:+letter[key] || 100, "aria-label":label });
           var o = el("span", { "class":"st-hint", style:"margin:0;min-width:44px;text-align:right", text:(+letter[key] || 100) + "%" });
           r.addEventListener("input", function () { letter[key] = +r.value; o.textContent = r.value + "%"; up(); });
           return el("label", { "class":"st-f full" }, [label, el("div", { style:"display:flex;align-items:center;gap:10px" }, [r, o])]);
         };
-        if (profile.signature) f.appendChild(sizeSlider("Signature size", "signScale"));
+        if (anySig) f.appendChild(sizeSlider("Signature size", "signScale"));
         if (profile.stamp) f.appendChild(sizeSlider("Stamp size", "stampScale"));
         f.appendChild(el("p", { "class":"st-hint", text:"To move the signature or stamp, drag it on the preview." }));
         f.appendChild(el("div", { style:"margin:6px 0 4px" }, [el("button", { "class":"st-btn small", type:"button", text:"Reset signature and stamp", onclick:function () {
@@ -1340,7 +1395,8 @@
         } })]));
       }
       var missing = [];
-      if (!profile.signature) missing.push("signature");
+      var noImg = slots.filter(function (sg) { return letterSigns(sg.i) && !sg.has; });
+      if (noImg.length) missing.push(slots.length > 1 ? "signature for " + noImg.map(function (sg) { return sg.name || "Signatory " + sg.i; }).join(" and ") : "signature");
       if (!profile.stamp) missing.push("stamp");
       if (missing.length) f.appendChild(el("p", { "class":"st-hint", style:"color:#b45309",
         html:"No " + missing.join(" or ") + " uploaded for this business yet, so " + (missing.length > 1 ? "they" : "it") +
