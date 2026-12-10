@@ -306,7 +306,7 @@
     return { w:w, h:h, x:x };
   }
   // movable header text ("name" = company name + tagline, "addr" = address and contact lines)
-  var lastRects = {};
+  var lastRects = {}, letterParts = [];
   function MT(ctx, what, page, str, x, y, size, font, color, opt) {
     var dx = +profile[what + "DX"] || 0, dy = +profile[what + "DY"] || 0;
     var w = T(page, str, x + dx, y + dy, size, font, color, opt);
@@ -483,41 +483,61 @@
         need(100 + cLines.length * lh);
         cLines.forEach(function (l, i) { if (i) y += l ? lh : lh * 0.7; if (l) T(page, l, box.left, y, size, F); });
         y += 14;
-        // signature and stamp: size from the sliders, position from dragging them on the preview
+        // signatures, names and stamp: each one is its own piece. Size comes from the sliders; each piece
+        // moves on its own when dragged on the preview, and can be copied with Ctrl+C / Ctrl+V.
         var sigH = 0, pg = ctx.doc.getPageCount() - 1;
         var kz = function (v) { return Math.max(0.5, Math.min(2.5, (+v || 100) / 100)); };
-        function placed(what, img, x, yy, mw, mh) {
-          var dx = +letter[what + "DX"] || 0, dy = +letter[what + "DY"] || 0;
-          var r = drawImg(page, img, x + dx, yy + dy, mw, mh);
-          lastRects[what] = { x:r.x, y:yy + dy, w:r.w, h:r.h, pg:pg };
-          return r;
-        }
-        // the chosen signatories side by side; with none chosen, the main signatory's name as before
         var chosen = signerSlots().filter(function (sg) { return letterSigns(sg.i) && (sg.has || sg.name); });
         var cols = chosen.length ? chosen : [signer(1)];
         var colW = cols.length > 1 ? Math.min(200, W / cols.length) : W;
-        var gk = kz(letter.signScale), sdx = +letter.signDX || 0, sdy = +letter.signDY || 0, srect = null;
+        var gk = kz(letter.signScale), sdx = +letter.signDX || 0, sdy = +letter.signDY || 0, y0 = y;
+        var items = {}, order = [];
+        function add(it) { items[it.key] = it; order.push(it.key); }
         cols.forEach(function (sg, ci) {
           var im = chosen.length ? ctx.imgs[sg.img] : null; if (!im) return;
-          var r = drawImg(page, im, box.left + ci * colW + sdx, y + sdy, Math.min(140 * gk, colW - 12), 48 * gk);
-          sigH = Math.max(sigH, r.h);
-          var rr = { x:r.x, y:y + sdy, w:r.w, h:r.h };
-          srect = srect ? { x:Math.min(srect.x, rr.x), y:Math.min(srect.y, rr.y), w:Math.max(srect.x + srect.w, rr.x + rr.w) - Math.min(srect.x, rr.x),
-                            h:Math.max(srect.y + srect.h, rr.y + rr.h) - Math.min(srect.y, rr.y) } : rr;
+          var mw = Math.min(140 * gk, colW - 12), mh = 48 * gk, sc = Math.min(mw / im.width, mh / im.height);
+          sigH = Math.max(sigH, im.height * sc);
+          add({ key:"sig" + sg.i, img:im, x:box.left + ci * colW + sdx, y:y0 + sdy, mw:mw, mh:mh });
         });
-        if (srect) { srect.pg = pg; lastRects.sign = srect; }
-        if (letter.stamp && ctx.imgs.stamp) { var sk = kz(letter.stampScale); placed("stamp", ctx.imgs.stamp, cols.length > 1 ? Math.min(box.left + colW * cols.length, box.right - 78 * sk) : box.left + 130, y - 8, 78 * sk, 78 * sk); }
+        if (letter.stamp && ctx.imgs.stamp) {
+          var sk = kz(letter.stampScale);
+          add({ key:"stamp", img:ctx.imgs.stamp, x:cols.length > 1 ? Math.min(box.left + colW * cols.length, box.right - 78 * sk) : box.left + 130,
+                y:y0 - 8, mw:78 * sk, mh:78 * sk });
+        }
         y += Math.max(sigH, 30) + 14;
         var ny = y;
         cols.forEach(function (sg, ci) {
-          var cx = box.left + ci * colW, yy = ny, tw = cols.length > 1 ? colW - 10 : W;
-          if (sg.name) { wrap(sg.name, B, size, tw).forEach(function (l) { T(page, l, cx, yy, size, B); yy += lh; }); }
-          if (sg.title) { wrap(sg.title, F, 9.5, tw).forEach(function (l) { T(page, l, cx, yy, 9.5, F, GREY); yy += 13; }); }
-          y = Math.max(y, yy);
+          var tw = cols.length > 1 ? colW - 10 : W, lines = [], h = 0;
+          if (sg.name) wrap(sg.name, B, size, tw).forEach(function (l) { lines.push({ t:l, f:B, s:size, c:INK, h:lh }); h += lh; });
+          if (sg.title) wrap(sg.title, F, 9.5, tw).forEach(function (l) { lines.push({ t:l, f:F, s:9.5, c:GREY, h:13 }); h += 13; });
+          if (lines.length) add({ key:"name" + sg.i, lines:lines, x:box.left + ci * colW, y:ny });
+          y = Math.max(y, ny + h);
         });
-        // the company name is printed under the signatory unless the closing already names it
+        // the company name goes under the signatory unless the closing already names it; it moves on its own too
         var named = profile.name && closing.toLowerCase().replace(/\s+/g, " ").indexOf(profile.name.toLowerCase().replace(/\s+/g, " ")) >= 0;
-        if (profile.name && !named) T(page, profile.name, box.left, y, 9.5, F, GREY);
+        if (profile.name && !named) add({ key:"company", lines:[{ t:profile.name, f:F, s:9.5, c:GREY, h:13 }], x:box.left, y:y });
+        var pos = letter.pos || {};
+        function offOf(key) {
+          if (key === "stamp") return { dx:+letter.stampDX || 0, dy:+letter.stampDY || 0 };
+          var o = pos[key] || {}; return { dx:+o.dx || 0, dy:+o.dy || 0 };
+        }
+        function drawPiece(it, o, rk) {
+          var r;
+          if (it.img) {
+            var d = drawImg(page, it.img, it.x + o.dx, it.y + o.dy, it.mw, it.mh);
+            r = { x:d.x, y:it.y + o.dy, w:d.w, h:d.h };
+          } else {
+            var yy = it.y + o.dy, w = 0, top = yy - it.lines[0].s * 0.85, hh = 0;
+            it.lines.forEach(function (l, li) { w = Math.max(w, T(page, l.t, it.x + o.dx, yy, l.s, l.f, l.c)); if (li < it.lines.length - 1) { yy += l.h; hh += l.h; } });
+            r = { x:it.x + o.dx, y:top, w:w, h:hh + it.lines[it.lines.length - 1].s * 1.1 };
+          }
+          r.pg = pg; r.part = true; lastRects[rk] = r; letterParts.push(rk);
+        }
+        order.forEach(function (k) { drawPiece(items[k], offOf(k), k); });
+        (letter.copies || []).forEach(function (c) {
+          var it = items[c.of]; if (!it) return;
+          drawPiece(it, { dx:+c.dx || 0, dy:+c.dy || 0 }, "copy:" + c.id);
+        });
         return ctx.doc.save();
       });
     });
@@ -805,7 +825,7 @@
     var my = ++genToken;
     status("Updating preview…");
     return loadLibs().then(function () {
-      lastLogoRect = null; lastRects = {};
+      lastLogoRect = null; lastRects = {}; letterParts = [];
       if (tab === "invoice") { lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf"; return buildInvoice(); }
       if (tab === "letterhead") {
         if (lhMode === "letter") { lastName = "letter-" + (letter.date || today()) + ".pdf"; return buildLetter(false); }
@@ -823,6 +843,7 @@
       }
       return renderPreview(bytes, pages, previewWidth()).then(function (n) {
         if (my === genToken) status(n > 1 ? n + " pages" : "");
+        drawSel();
       });
     })["catch"](function (e) { if (my === genToken) status("Could not build the preview: " + (e.message || e), true); });
   }
@@ -1388,9 +1409,10 @@
         };
         if (anySig) f.appendChild(sizeSlider("Signature size", "signScale"));
         if (profile.stamp) f.appendChild(sizeSlider("Stamp size", "stampScale"));
-        f.appendChild(el("p", { "class":"st-hint", text:"To move the signature or stamp, drag it on the preview." }));
+        f.appendChild(el("p", { "class":"st-hint", text:"On the preview, drag any signature, name or the stamp to move just that one. Click one to select it, then Ctrl+C and Ctrl+V to add a copy (as many as you like). Delete removes a copy; arrow keys nudge it." }));
         f.appendChild(el("div", { style:"margin:6px 0 4px" }, [el("button", { "class":"st-btn small", type:"button", text:"Reset signature and stamp", onclick:function () {
           letter.signScale = 100; letter.stampScale = 100; letter.signDX = 0; letter.signDY = 0; letter.stampDX = 0; letter.stampDY = 0;
+          letter.pos = {}; letter.copies = []; selKey = null;
           saveLetter(); open("letterhead");
         } })]));
       }
@@ -1570,14 +1592,66 @@
         ])
       ])
     ]));
-    window.addEventListener("resize", debounce(function () { if (!$("studio").hidden && lastBytes) renderPreview(lastBytes, $("stPages"), previewWidth()); }, 200));
+    window.addEventListener("resize", debounce(function () { if (!$("studio").hidden && lastBytes) renderPreview(lastBytes, $("stPages"), previewWidth()).then(drawSel); }, 200));
     startCloud($("stAccount"));
     enableLogoDrag($("stPages"));
   }
+  // ---- letter pieces: move, select, copy, paste, delete ----
+  var selKey = null, clip = null;
+  function r1(v) { return Math.round(v * 10) / 10; }
+  function pieceOffset(key) {
+    if (key === "stamp") return { dx:+letter.stampDX || 0, dy:+letter.stampDY || 0 };
+    if (key.indexOf("copy:") === 0) { var c = findCopy(key); return c ? { dx:+c.dx || 0, dy:+c.dy || 0 } : { dx:0, dy:0 }; }
+    var o = (letter.pos || {})[key] || {}; return { dx:+o.dx || 0, dy:+o.dy || 0 };
+  }
+  function findCopy(key) { var id = key.slice(5); return (letter.copies || []).filter(function (c) { return String(c.id) === id; })[0] || null; }
+  function movePiece(key, dx, dy) {
+    if (key === "stamp") { letter.stampDX = r1((+letter.stampDX || 0) + dx); letter.stampDY = r1((+letter.stampDY || 0) + dy); }
+    else if (key.indexOf("copy:") === 0) { var c = findCopy(key); if (!c) return; c.dx = r1((+c.dx || 0) + dx); c.dy = r1((+c.dy || 0) + dy); }
+    else { letter.pos = letter.pos || {}; var o = letter.pos[key] = letter.pos[key] || { dx:0, dy:0 }; o.dx = r1((+o.dx || 0) + dx); o.dy = r1((+o.dy || 0) + dy); }
+    saveLetter(); refresh();
+  }
+  function drawSel() {
+    var pages = $("stPages"); if (!pages) return;
+    var old = pages.querySelector(".st-sel"); if (old) old.remove();
+    if (!selKey || tab !== "letterhead" || lhMode !== "letter") return;
+    var L = lastRects[selKey];
+    if (!L || !L.part) { selKey = null; return; }
+    var cv = pages.querySelectorAll("canvas")[L.pg]; if (!cv) return;
+    var pr = pages.getBoundingClientRect(), cr = cv.getBoundingClientRect(), k = cr.width / A4[0];
+    if (getComputedStyle(pages).position === "static") pages.style.position = "relative";
+    pages.appendChild(el("div", { "class":"st-sel", style:"position:absolute;pointer-events:none;border:2px dashed var(--accent,#0f7b5f);border-radius:3px;" +
+      "left:" + (cr.left - pr.left + L.x * k - 3) + "px;top:" + (cr.top - pr.top + L.y * k - 3) + "px;width:" + (L.w * k + 6) + "px;height:" + (L.h * k + 6) + "px" }));
+  }
+  document.addEventListener("keydown", function (e) {
+    if (!selKey || tab !== "letterhead" || lhMode !== "letter") return;
+    var st = $("studio"); if (!st || st.hidden) return;
+    var t = e.target, tg = t && t.tagName;
+    if (tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || (t && t.isContentEditable)) return;
+    var mod = e.ctrlKey || e.metaKey, key = (e.key || "").toLowerCase();
+    if (mod && key === "c") { e.preventDefault(); clip = selKey.indexOf("copy:") === 0 ? (findCopy(selKey) || {}).of : selKey; status("Copied. Press Ctrl+V to paste."); return; }
+    if (mod && key === "v" && clip) {
+      e.preventDefault();
+      var base = pieceOffset(selKey && (selKey.indexOf("copy:") === 0 ? (findCopy(selKey) || {}).of === clip : selKey === clip) ? selKey : clip);
+      var id = Date.now().toString(36) + Math.floor(Math.random() * 1000);
+      (letter.copies = letter.copies || []).push({ id:id, of:clip, dx:r1(base.dx + 18), dy:r1(base.dy + 18) });
+      selKey = "copy:" + id; saveLetter(); refresh(); return;
+    }
+    if ((key === "delete" || key === "backspace") && selKey.indexOf("copy:") === 0) {
+      e.preventDefault();
+      var cid = selKey.slice(5);
+      letter.copies = (letter.copies || []).filter(function (c) { return String(c.id) !== cid; });
+      selKey = null; saveLetter(); refresh(); return;
+    }
+    if (key === "escape") { selKey = null; drawSel(); return; }
+    var step = e.shiftKey ? 10 : 1;
+    var arrows = { arrowleft:[-step, 0], arrowright:[step, 0], arrowup:[0, -step], arrowdown:[0, step] };
+    if (arrows[key]) { e.preventDefault(); movePiece(selKey, arrows[key][0], arrows[key][1]); }
+  });
   // drag the logo or the company name on the first page of the preview to move them
   function enableLogoDrag(pages) {
-    // signature and stamp belong to the letter (any page); logo, name and address to the business profile (first page)
-    var LETTER_PARTS = { sign:1, stamp:1 };
+    // letter pieces (signatures, names, stamp and their copies) can be on any page; logo, name and address
+    // belong to the business profile and sit on the first page
     function hit(e) {
       var cvs = pages.querySelectorAll("canvas");
       if (!cvs.length || (tab === "letterhead" && lhMode === "apply")) return null;
@@ -1586,24 +1660,31 @@
       var cv = cvs[pgIdx], canProfile = !(cloud() && !window.PWCloud.can("admin"));
       var r = cv.getBoundingClientRect(), k = r.width / A4[0];
       var x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
-      var cands = [["stamp", lastRects.stamp], ["sign", lastRects.sign], ["logo", lastRects.logo], ["name", lastRects.name], ["addr", lastRects.addr]];
-      for (var i = 0; i < cands.length; i++) {
-        var w = cands[i][0], L = cands[i][1];
-        if (!L) continue;
-        if (LETTER_PARTS[w] ? (tab !== "letterhead" || lhMode !== "letter" || L.pg !== pgIdx) : (pgIdx !== 0 || !canProfile)) continue;
-        if (x >= L.x - 4 && x <= L.x + L.w + 4 && y >= L.y - 4 && y <= L.y + L.h + 4) return { cv:cv, r:r, k:k, what:w, L:L };
+      function inside(L) { return L && x >= L.x - 4 && x <= L.x + L.w + 4 && y >= L.y - 4 && y <= L.y + L.h + 4; }
+      if (tab === "letterhead" && lhMode === "letter") {
+        for (var j = letterParts.length - 1; j >= 0; j--) {      // last drawn is on top
+          var P = lastRects[letterParts[j]];
+          if (P && P.pg === pgIdx && inside(P)) return { cv:cv, r:r, k:k, what:letterParts[j], L:P };
+        }
       }
+      if (pgIdx !== 0 || !canProfile) return null;
+      var cands = [["logo", lastRects.logo], ["name", lastRects.name], ["addr", lastRects.addr]];
+      for (var i = 0; i < cands.length; i++) if (inside(cands[i][1])) return { cv:cv, r:r, k:k, what:cands[i][0], L:cands[i][1] };
       return null;
     }
     var drag = null;
     pages.addEventListener("pointermove", function (e) {
       if (drag) { drag.ghost.style.transform = "translate(" + (e.clientX - drag.x0) + "px," + (e.clientY - drag.y0) + "px)"; return; }
       var cv = pages.querySelector("canvas"), h = hit(e);
-      if (cv) { cv.style.cursor = h ? "move" : ""; cv.title = h ? ({ logo:"Drag to move the logo", name:"Drag to move the company name", addr:"Drag to move the address", sign:"Drag to move the signature", stamp:"Drag to move the stamp" })[h.what] : ""; }
+      if (cv) { cv.style.cursor = h ? "move" : ""; cv.title = h ? (({ logo:"Drag to move the logo", name:"Drag to move the company name", addr:"Drag to move the address" })[h.what] ||
+          "Drag to move. Ctrl+C then Ctrl+V makes a copy.") : ""; }
     });
     pages.addEventListener("pointerdown", function (e) {
-      var h = hit(e); if (!h) return;
+      var h = hit(e);
+      if (!h || !lastRects[h.what] || !lastRects[h.what].part) { if (selKey) { selKey = null; drawSel(); } }
+      if (!h) return;
       e.preventDefault();
+      if (lastRects[h.what] && lastRects[h.what].part) { selKey = h.what; drawSel(); }
       var L = h.L, ghost = el("div", { "class":"st-logoghost" });
       ghost.style.cssText = "position:fixed;border:2px dashed var(--accent);background:rgba(15,123,95,.08);pointer-events:none;z-index:50;border-radius:3px;" +
         "left:" + (h.r.left + L.x * h.k - 2) + "px;top:" + (h.r.top + L.y * h.k - 2) + "px;width:" + (L.w * h.k + 4) + "px;height:" + (L.h * h.k + 4) + "px";
@@ -1617,10 +1698,11 @@
       try { pages.releasePointerCapture(d.id); } catch (er) {}
       var dx = (e.clientX - d.x0) / d.k, dy = (e.clientY - d.y0) / d.k;
       if (cancel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return;
-      var kx = d.what + "DX", ky = d.what + "DY", o = LETTER_PARTS[d.what] ? letter : profile;
-      o[kx] = Math.round(((+o[kx] || 0) + dx) * 10) / 10;
-      o[ky] = Math.round(((+o[ky] || 0) + dy) * 10) / 10;
-      if (o === letter) { saveLetter(); refresh(); } else onProfile();
+      if (lastRects[d.what] && lastRects[d.what].part) { movePiece(d.what, dx, dy); return; }
+      var kx = d.what + "DX", ky = d.what + "DY";
+      profile[kx] = Math.round(((+profile[kx] || 0) + dx) * 10) / 10;
+      profile[ky] = Math.round(((+profile[ky] || 0) + dy) * 10) / 10;
+      onProfile();
     }
     pages.addEventListener("pointerup", function (e) { end(e); });
     pages.addEventListener("pointercancel", function (e) { end(e, true); });
