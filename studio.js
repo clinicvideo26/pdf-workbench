@@ -794,8 +794,18 @@
   }
 
   // ---------------- preview ----------------
+  // one pdf.js worker for every preview, and each preview document is destroyed once drawn. Without this a
+  // new worker was started for every redraw and never stopped, so the page got slower the longer it was used.
+  var pdfWorker = null;
+  function previewWorker() {
+    if (!pdfWorker || pdfWorker.destroyed) { try { pdfWorker = new pdfjsLib.PDFWorker({ name:"pw-preview" }); } catch (e) { pdfWorker = null; } }
+    return pdfWorker;
+  }
   function renderPreview(bytes, into, width) {
-    return pdfjsLib.getDocument({ data:bytes.slice(0), isEvalSupported:false }).promise.then(function (pdf) {
+    var w = previewWorker(), opts = { data:bytes.slice(0), isEvalSupported:false };
+    if (w) opts.worker = w;
+    var task = pdfjsLib.getDocument(opts);
+    return task.promise.then(function (pdf) {
       var jobs = [], frag = document.createDocumentFragment(), canvases = [];
       for (var i = 1; i <= pdf.numPages; i++) {
         (function (n) {
@@ -812,9 +822,11 @@
       return Promise.all(jobs).then(function () {
         canvases.forEach(function (c) { frag.appendChild(c); });
         into.textContent = ""; into.appendChild(frag);
-        return pdf.numPages;
-      });
-    });
+        var n = pdf.numPages;
+        try { pdf.destroy(); } catch (e) {}
+        return n;
+      }, function (err) { try { pdf.destroy(); } catch (e) {} throw err; });
+    }, function (err) { try { task.destroy(); } catch (e) {} throw err; });
   }
   function previewWidth() {
     var pv = $("stPreview"); if (!pv) return 600;
@@ -1304,8 +1316,17 @@
     return f;
   }
 
+  // design thumbnails only change when the business profile changes, so keep them between visits
+  var thumbCache = {}, thumbSig = "";
+  function profileSig() {
+    var str = profiles.active + "|" + JSON.stringify(profile), h = 5381;
+    for (var i = 0; i < str.length; i += 7) h = ((h * 33) ^ str.charCodeAt(i)) | 0;   // sampled hash: cheap on big images
+    return str.length + ":" + h;
+  }
   function designPicker() {
     var grid = el("div", { "class":"st-designs" });
+    var sig = profileSig();
+    if (sig !== thumbSig) { thumbCache = {}; thumbSig = sig; }
     var custIn = el("input", { type:"file", accept:"application/pdf,image/png,image/jpeg", hidden:true });
     function card(d) {
       var cv = el("canvas"), c = el("button", { type:"button", "class":"st-design" + (profile.design === d.id ? " on" : ""), onclick:function () {
@@ -1313,13 +1334,16 @@
         customBox.hidden = d.id !== "custom";
       } }, [cv, d.name]);
       // small live thumbnail of each design with the current profile
+      if (thumbCache[d.id]) { var cached = thumbCache[d.id]; cv.replaceWith(cached); return c; }
       loadLibs().then(function () {
         return newDoc().then(function (ctx) {
           ctx.thumb = true;
           return prepImages(ctx, d.id).then(function () { var pg = ctx.doc.addPage(A4); drawLetterhead(ctx, pg, true, d.id); return ctx.doc.save(); });
         });
       }).then(function (bytes) {
-        var holder = el("div"); return renderPreview(bytes, holder, 120).then(function () { var n = holder.firstChild; cv.replaceWith(n); });
+        var holder = el("div"); return renderPreview(bytes, holder, 120).then(function () {
+          var n = holder.firstChild; if (thumbSig === sig) thumbCache[d.id] = n; if (cv.parentNode) cv.replaceWith(n);
+        });
       })["catch"](function () {});
       return c;
     }
@@ -1605,15 +1629,17 @@
     var o = (letter.pos || {})[key] || {}; return { dx:+o.dx || 0, dy:+o.dy || 0 };
   }
   function findCopy(key) { var id = key.slice(5); return (letter.copies || []).filter(function (c) { return String(c.id) === id; })[0] || null; }
-  function movePiece(key, dx, dy) {
+  function movePiece(key, dx, dy, now) {
     if (key === "stamp") { letter.stampDX = r1((+letter.stampDX || 0) + dx); letter.stampDY = r1((+letter.stampDY || 0) + dy); }
     else if (key.indexOf("copy:") === 0) { var c = findCopy(key); if (!c) return; c.dx = r1((+c.dx || 0) + dx); c.dy = r1((+c.dy || 0) + dy); }
     else { letter.pos = letter.pos || {}; var o = letter.pos[key] = letter.pos[key] || { dx:0, dy:0 }; o.dx = r1((+o.dx || 0) + dx); o.dy = r1((+o.dy || 0) + dy); }
-    saveLetter(); refresh();
+    saveLetter(); if (now) generate(); else nudgeRefresh();
   }
+  var nudgeRefresh = debounce(function () { generate(); }, 90);
   function drawSel() {
     var pages = $("stPages"); if (!pages) return;
     var old = pages.querySelector(".st-sel"); if (old) old.remove();
+    Array.prototype.forEach.call(document.querySelectorAll(".st-logoghost.keep"), function (g) { g.remove(); });
     if (!selKey || tab !== "letterhead" || lhMode !== "letter") return;
     var L = lastRects[selKey];
     if (!L || !L.part) { selKey = null; return; }
@@ -1686,6 +1712,13 @@
       e.preventDefault();
       if (lastRects[h.what] && lastRects[h.what].part) { selKey = h.what; drawSel(); }
       var L = h.L, ghost = el("div", { "class":"st-logoghost" });
+      try {   // a picture of the piece itself, so it follows the pointer
+        var sc = h.cv.width / h.r.width, snap = document.createElement("canvas");
+        snap.width = Math.max(1, Math.round((L.w * h.k + 4) * sc)); snap.height = Math.max(1, Math.round((L.h * h.k + 4) * sc));
+        snap.getContext("2d").drawImage(h.cv, (L.x * h.k - 2) * sc, (L.y * h.k - 2) * sc, snap.width, snap.height, 0, 0, snap.width, snap.height);
+        snap.style.cssText = "width:100%;height:100%;display:block;opacity:.9";
+        ghost.appendChild(snap);
+      } catch (er) {}
       ghost.style.cssText = "position:fixed;border:2px dashed var(--accent);background:rgba(15,123,95,.08);pointer-events:none;z-index:50;border-radius:3px;" +
         "left:" + (h.r.left + L.x * h.k - 2) + "px;top:" + (h.r.top + L.y * h.k - 2) + "px;width:" + (L.w * h.k + 4) + "px;height:" + (L.h * h.k + 4) + "px";
       document.body.appendChild(ghost);
@@ -1694,15 +1727,17 @@
     });
     function end(e, cancel) {
       if (!drag) return;
-      var d = drag; drag = null; d.ghost.remove();
+      var d = drag; drag = null;
       try { pages.releasePointerCapture(d.id); } catch (er) {}
       var dx = (e.clientX - d.x0) / d.k, dy = (e.clientY - d.y0) / d.k;
-      if (cancel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return;
-      if (lastRects[d.what] && lastRects[d.what].part) { movePiece(d.what, dx, dy); return; }
+      if (cancel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) { d.ghost.remove(); return; }
+      // leave the picture where it was dropped until the redrawn preview replaces it
+      d.ghost.classList.add("keep"); setTimeout(function () { d.ghost.remove(); }, 4000);
+      if (lastRects[d.what] && lastRects[d.what].part) { movePiece(d.what, dx, dy, true); return; }
       var kx = d.what + "DX", ky = d.what + "DY";
       profile[kx] = Math.round(((+profile[kx] || 0) + dx) * 10) / 10;
       profile[ky] = Math.round(((+profile[ky] || 0) + dy) * 10) / 10;
-      onProfile();
+      saveProfile(); generate();
     }
     pages.addEventListener("pointerup", function (e) { end(e); });
     pages.addEventListener("pointercancel", function (e) { end(e, true); });
