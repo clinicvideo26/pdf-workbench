@@ -118,7 +118,7 @@
   // ---------------- state ----------------
   var DEFAULT_PROFILE = {
     name:"", tagline:"", address:"", state:"", phone:"", email:"", website:"", gstin:"", pan:"", cin:"",
-    color:"#0f7b5f", design:"modern", logo:null, signature:null, stamp:null, signName:"", signTitle:"Authorised Signatory",
+    pin:"", color:"#0f7b5f", design:"modern", logo:null, signature:null, stamp:null, signName:"", signTitle:"Authorised Signatory",
     bankName:"", bankAcName:"", bankAc:"", bankIfsc:"", bankBranch:"", upi:"", custom:null, customTop:140, customBottom:80,
     allPages:true, logoScale:100, logoDX:0, logoDY:0, logoBox:true, hideName:false, nameDX:0, nameDY:0, addrDX:0, addrDY:0
   };
@@ -306,7 +306,10 @@
   function contactLines() {
     var p = profile, lines = [];
     var addr = (p.address || "").split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-    if (p.state && addr.join(" ").toLowerCase().indexOf(stateName(p.state).toLowerCase()) < 0) addr.push(stateName(p.state));
+    var pin = String(p.pin || "").replace(/\s+/g, "");
+    if (pin && addr.join(" ").replace(/\s+/g, "").indexOf(pin) >= 0) pin = "";   // already typed in the address
+    if (p.state && addr.join(" ").toLowerCase().indexOf(stateName(p.state).toLowerCase()) < 0) addr.push(stateName(p.state) + (pin ? " - " + pin : ""));
+    else if (pin) { if (addr.length) addr[addr.length - 1] += " - " + pin; else addr.push(pin); }
     var reach = [p.phone, p.email, p.website].filter(Boolean);
     var ids = [p.gstin ? "GSTIN: " + p.gstin : "", p.cin ? "CIN: " + p.cin : "", p.pan ? "PAN: " + p.pan : ""].filter(Boolean);
     return { addr:addr, reach:reach, ids:ids };
@@ -1164,6 +1167,11 @@
       field("Tagline (optional)", bindText(profile, "tagline", { placeholder:"Industrial minerals since 1998" }, onProfile), "full"),
       field("Address", bindText(profile, "address", { multiline:true, rows:3, placeholder:"Plot 12, Industrial Estate\nVijayawada 520007" }, onProfile), "full"),
       field("State", (function () { var ss = stateSelect(profile, "state", onProfile); ss.id = "stProfileState"; return ss; })()),
+      field("PIN code", (function () {
+        var pi = bindText(profile, "pin", { inputmode:"numeric", placeholder:"524101" }, onProfile);
+        pi.addEventListener("input", function () { var v = pi.value.replace(/\D/g, "").slice(0, 6); if (v !== pi.value) { pi.value = v; profile.pin = v; onProfile(); } });
+        return pi;
+      })()),
       field("Brand colour", bindText(profile, "color", { type:"color" }, onProfile)),
       field("Phone", bindText(profile, "phone", { type:"tel", placeholder:"+91 98xxx xxxxx" }, onProfile)),
       field("Email", bindText(profile, "email", { type:"email", placeholder:"accounts@company.in" }, onProfile)),
