@@ -458,15 +458,20 @@
           y += l ? lh : lh * 0.7;
         });
         y += 14;
-        need(110);
-        T(page, letter.closing || "Yours sincerely,", box.left, y, size, F); y += 10;
+        var closing = String(letter.closing == null ? "" : letter.closing).trim() || "Yours sincerely,";
+        var cLines = wrap(closing, F, size, W * 0.7);
+        need(100 + cLines.length * lh);
+        cLines.forEach(function (l, i) { if (i) y += l ? lh : lh * 0.7; if (l) T(page, l, box.left, y, size, F); });
+        y += 14;
         var sigH = 0;
         if (letter.sign && ctx.imgs.signature) sigH = drawImg(page, ctx.imgs.signature, box.left, y, 140, 48).h;
         if (letter.stamp && ctx.imgs.stamp) drawImg(page, ctx.imgs.stamp, box.left + 130, y - 8, 78, 78);
         y += Math.max(sigH, 30) + 14;
         if (profile.signName) { T(page, profile.signName, box.left, y, size, B); y += lh; }
         if (profile.signTitle) { T(page, profile.signTitle, box.left, y, 9.5, F, GREY); y += 13; }
-        if (profile.name) T(page, profile.name, box.left, y, 9.5, F, GREY);
+        // the company name is printed under the signatory unless the closing already names it
+        var named = profile.name && closing.toLowerCase().replace(/\s+/g, " ").indexOf(profile.name.toLowerCase().replace(/\s+/g, " ")) >= 0;
+        if (profile.name && !named) T(page, profile.name, box.left, y, 9.5, F, GREY);
         return ctx.doc.save();
       });
     });
@@ -1295,10 +1300,17 @@
         field("To", bindText(letter, "to", { multiline:true, rows:4, placeholder:"The Purchase Manager\nABC Industries Ltd\nHyderabad" }, up), "full"),
         field("Subject", bindText(letter, "subject", {}, up), "full"),
         field("Letter", bindText(letter, "body", { multiline:true, rows:12, placeholder:"Dear Sir/Madam,\n\nWe are pleased to…" }, up), "full"),
-        field("Closing", bindText(letter, "closing", {}, up), "full")
+        field("Closing", bindText(letter, "closing", { multiline:true, rows:3, placeholder:"Yours sincerely,\nFor " + (profile.name || "Your Company Pvt Ltd") }, up), "full")
       ]));
+      f.appendChild(el("p", { "class":"st-hint", text:"Press Enter for a new line. Your signature and stamp go below the closing." }));
       f.appendChild(check("Add my signature", letter, "sign", up));
       f.appendChild(check("Add the company stamp", letter, "stamp", up));
+      var missing = [];
+      if (!profile.signature) missing.push("signature");
+      if (!profile.stamp) missing.push("stamp");
+      if (missing.length) f.appendChild(el("p", { "class":"st-hint", style:"color:#b45309",
+        html:"No " + missing.join(" or ") + " uploaded for this business yet, so " + (missing.length > 1 ? "they" : "it") +
+             " can't appear on the letter. Upload " + (missing.length > 1 ? "them" : "it") + " in <b>Company profile</b> under “Logo, signature and stamp”." }));
     }
     if (lhMode === "apply") {
       var pin = el("input", { type:"file", accept:"application/pdf", hidden:true });
