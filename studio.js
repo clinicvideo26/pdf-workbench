@@ -463,9 +463,20 @@
         need(100 + cLines.length * lh);
         cLines.forEach(function (l, i) { if (i) y += l ? lh : lh * 0.7; if (l) T(page, l, box.left, y, size, F); });
         y += 14;
-        var sigH = 0;
-        if (letter.sign && ctx.imgs.signature) sigH = drawImg(page, ctx.imgs.signature, box.left, y, 140, 48).h;
-        if (letter.stamp && ctx.imgs.stamp) drawImg(page, ctx.imgs.stamp, box.left + 130, y - 8, 78, 78);
+        // signature and stamp: size from the sliders, position from dragging them on the preview
+        var sigH = 0, pg = ctx.doc.getPageCount() - 1;
+        var kz = function (v) { return Math.max(0.5, Math.min(2.5, (+v || 100) / 100)); };
+        function placed(what, img, x, yy, mw, mh) {
+          var dx = +letter[what + "DX"] || 0, dy = +letter[what + "DY"] || 0;
+          var r = drawImg(page, img, x + dx, yy + dy, mw, mh);
+          lastRects[what] = { x:r.x, y:yy + dy, w:r.w, h:r.h, pg:pg };
+          return r;
+        }
+        if (letter.sign && ctx.imgs.signature) {
+          var gk = kz(letter.signScale);
+          sigH = placed("sign", ctx.imgs.signature, box.left, y, 140 * gk, 48 * gk).h;
+        }
+        if (letter.stamp && ctx.imgs.stamp) { var sk = kz(letter.stampScale); placed("stamp", ctx.imgs.stamp, box.left + 130, y - 8, 78 * sk, 78 * sk); }
         y += Math.max(sigH, 30) + 14;
         if (profile.signName) { T(page, profile.signName, box.left, y, size, B); y += lh; }
         if (profile.signTitle) { T(page, profile.signTitle, box.left, y, 9.5, F, GREY); y += 13; }
@@ -1305,6 +1316,21 @@
       f.appendChild(el("p", { "class":"st-hint", text:"Press Enter for a new line. Your signature and stamp go below the closing." }));
       f.appendChild(check("Add my signature", letter, "sign", up));
       f.appendChild(check("Add the company stamp", letter, "stamp", up));
+      if (profile.signature || profile.stamp) {
+        var sizeSlider = function (label, key) {
+          var r = el("input", { type:"range", min:50, max:250, step:5, value:+letter[key] || 100, "aria-label":label });
+          var o = el("span", { "class":"st-hint", style:"margin:0;min-width:44px;text-align:right", text:(+letter[key] || 100) + "%" });
+          r.addEventListener("input", function () { letter[key] = +r.value; o.textContent = r.value + "%"; up(); });
+          return el("label", { "class":"st-f full" }, [label, el("div", { style:"display:flex;align-items:center;gap:10px" }, [r, o])]);
+        };
+        if (profile.signature) f.appendChild(sizeSlider("Signature size", "signScale"));
+        if (profile.stamp) f.appendChild(sizeSlider("Stamp size", "stampScale"));
+        f.appendChild(el("p", { "class":"st-hint", text:"To move the signature or stamp, drag it on the preview." }));
+        f.appendChild(el("div", { style:"margin:6px 0 4px" }, [el("button", { "class":"st-btn small", type:"button", text:"Reset signature and stamp", onclick:function () {
+          letter.signScale = 100; letter.stampScale = 100; letter.signDX = 0; letter.signDY = 0; letter.stampDX = 0; letter.stampDY = 0;
+          saveLetter(); open("letterhead");
+        } })]));
+      }
       var missing = [];
       if (!profile.signature) missing.push("signature");
       if (!profile.stamp) missing.push("stamp");
@@ -1486,16 +1512,22 @@
   }
   // drag the logo or the company name on the first page of the preview to move them
   function enableLogoDrag(pages) {
+    // signature and stamp belong to the letter (any page); logo, name and address to the business profile (first page)
+    var LETTER_PARTS = { sign:1, stamp:1 };
     function hit(e) {
-      var cv = pages.querySelector("canvas");
-      if (!cv || (tab === "letterhead" && lhMode === "apply") || e.target !== cv) return null;
-      if (cloud() && !window.PWCloud.can("admin")) return null;
+      var cvs = pages.querySelectorAll("canvas");
+      if (!cvs.length || (tab === "letterhead" && lhMode === "apply")) return null;
+      var pgIdx = Array.prototype.indexOf.call(cvs, e.target);
+      if (pgIdx < 0) return null;
+      var cv = cvs[pgIdx], canProfile = !(cloud() && !window.PWCloud.can("admin"));
       var r = cv.getBoundingClientRect(), k = r.width / A4[0];
       var x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
-      var cands = [["logo", lastRects.logo], ["name", lastRects.name], ["addr", lastRects.addr]];
+      var cands = [["stamp", lastRects.stamp], ["sign", lastRects.sign], ["logo", lastRects.logo], ["name", lastRects.name], ["addr", lastRects.addr]];
       for (var i = 0; i < cands.length; i++) {
-        var L = cands[i][1];
-        if (L && x >= L.x - 4 && x <= L.x + L.w + 4 && y >= L.y - 4 && y <= L.y + L.h + 4) return { cv:cv, r:r, k:k, what:cands[i][0], L:L };
+        var w = cands[i][0], L = cands[i][1];
+        if (!L) continue;
+        if (LETTER_PARTS[w] ? (tab !== "letterhead" || lhMode !== "letter" || L.pg !== pgIdx) : (pgIdx !== 0 || !canProfile)) continue;
+        if (x >= L.x - 4 && x <= L.x + L.w + 4 && y >= L.y - 4 && y <= L.y + L.h + 4) return { cv:cv, r:r, k:k, what:w, L:L };
       }
       return null;
     }
@@ -1503,7 +1535,7 @@
     pages.addEventListener("pointermove", function (e) {
       if (drag) { drag.ghost.style.transform = "translate(" + (e.clientX - drag.x0) + "px," + (e.clientY - drag.y0) + "px)"; return; }
       var cv = pages.querySelector("canvas"), h = hit(e);
-      if (cv) { cv.style.cursor = h ? "move" : ""; cv.title = h ? ({ logo:"Drag to move the logo", name:"Drag to move the company name", addr:"Drag to move the address" })[h.what] : ""; }
+      if (cv) { cv.style.cursor = h ? "move" : ""; cv.title = h ? ({ logo:"Drag to move the logo", name:"Drag to move the company name", addr:"Drag to move the address", sign:"Drag to move the signature", stamp:"Drag to move the stamp" })[h.what] : ""; }
     });
     pages.addEventListener("pointerdown", function (e) {
       var h = hit(e); if (!h) return;
@@ -1521,10 +1553,10 @@
       try { pages.releasePointerCapture(d.id); } catch (er) {}
       var dx = (e.clientX - d.x0) / d.k, dy = (e.clientY - d.y0) / d.k;
       if (cancel || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) return;
-      var kx = d.what + "DX", ky = d.what + "DY";
-      profile[kx] = Math.round(((+profile[kx] || 0) + dx) * 10) / 10;
-      profile[ky] = Math.round(((+profile[ky] || 0) + dy) * 10) / 10;
-      onProfile();
+      var kx = d.what + "DX", ky = d.what + "DY", o = LETTER_PARTS[d.what] ? letter : profile;
+      o[kx] = Math.round(((+o[kx] || 0) + dx) * 10) / 10;
+      o[ky] = Math.round(((+o[ky] || 0) + dy) * 10) / 10;
+      if (o === letter) { saveLetter(); refresh(); } else onProfile();
     }
     pages.addEventListener("pointerup", function (e) { end(e); });
     pages.addEventListener("pointercancel", function (e) { end(e, true); });
