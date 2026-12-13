@@ -16,6 +16,32 @@
     ["36","Telangana"],["37","Andhra Pradesh"],["38","Ladakh"],["97","Other Territory"],["96","Outside India (export)"]
   ];
   var GST_RATES = [0, 0.25, 3, 5, 18, 40];
+  // Usual GST rates by HSN heading (first 4 digits), from the CBIC rate schedule
+  // in force from 22 Sep 2025. Only a suggestion: the user can change it, and
+  // their change is remembered for that HSN code (pw.hsnRates).
+  var HSN_RATES = {
+    "2505": [5, "natural sands, incl. silica and quartz sand"],
+    "2506": [5, "quartz and quartzite"],
+    "2517": [5, "gravel, crushed stone and aggregates"],
+    "2523": [18, "cement and clinker"],
+    "2529": [5, "feldspar and fluorspar"],
+    "2530": [5, "other mineral substances"]
+  };
+  function hsnKey(h) { return String(h || "").replace(/\D/g, ""); }
+  function hsnLearned() { return store.get("pw.hsnRates", {}); }
+  function learnHsnRate(h, rate) {
+    var k = hsnKey(h); if (k.length < 4) return;
+    var m = hsnLearned(); m[k] = rate; store.set("pw.hsnRates", m);
+  }
+  // your own earlier rate for this exact code, then for its heading, then the usual rate
+  function suggestGst(h) {
+    var k = hsnKey(h); if (k.length < 4) return null;
+    var m = hsnLearned();
+    if (m[k] != null) return { rate:m[k], why:"the rate you used before for HSN " + k };
+    if (m[k.slice(0, 4)] != null) return { rate:m[k.slice(0, 4)], why:"the rate you used before for HSN " + k.slice(0, 4) };
+    var t = HSN_RATES[k.slice(0, 4)];
+    return t ? { rate:t[0], why:"usual rate for HSN " + k.slice(0, 4) + " (" + t[1] + "). Change it if your item is different" } : null;
+  }
   var DESIGNS = [
     { id:"classic", name:"Classic" }, { id:"modern", name:"Modern" }, { id:"band", name:"Bold band" },
     { id:"sidebar", name:"Side strip" }, { id:"minimal", name:"Minimal" }, { id:"elegant", name:"Elegant" }
@@ -1538,7 +1564,16 @@
         document.body.appendChild(dl);
       }
       var g = el("input", { type:"number", min:"0", max:"100", step:"0.01", inputmode:"decimal", list:"stGstRates", title:"GST rate in %. Pick a common rate or type any rate." });
-      g.value = String(it.gst); g.addEventListener("input", function () { var v = num(g.value); if (v < 0 || v > 100) return; it.gst = v; upd(); });
+      g.value = String(it.gst); g.addEventListener("input", function () { var v = num(g.value); if (v < 0 || v > 100) return; it.gst = v; gstNote.textContent = ""; upd(); });
+      // a rate the user sets by hand is remembered for this HSN code next time
+      g.addEventListener("change", function () { if (hsnKey(it.hsn).length >= 4) learnHsnRate(it.hsn, num(g.value)); });
+      var gstNote = el("div", { "class":"st-hint", style:"grid-column:1/-1;margin:0" });
+      var hsnIn = bindText(it, "hsn", { inputmode:"numeric" }, function () {
+        var sg = suggestGst(it.hsn);
+        if (sg) { it.gst = num(sg.rate); g.value = String(it.gst); gstNote.textContent = "GST " + it.gst + "%: " + sg.why + "."; }
+        else gstNote.textContent = "";
+        upd();
+      });
       var row = el("div", { "class":"st-item" }, [
         inv.items.length > 1 ? el("button", { "class":"x", type:"button", title:"Remove item", text:"✕", onclick:function () { inv.items.splice(i, 1); saveInv(); open("invoice"); } }) : null,
         field("Description", bindText(it, "desc", { placeholder:"Quartz grit, 25 kg bag", list:"stProducts", autocomplete:"off" }, function () {
@@ -1546,11 +1581,11 @@
           if (hit && !it.rate) { it.hsn = hit.hsn || it.hsn; it.unit = hit.unit || it.unit; it.rate = hit.rate || it.rate; it.gst = hit.gst != null ? hit.gst : it.gst; saveInv(); open("invoice"); return; }
           upd();
         }), "desc"),
-        field("HSN/SAC", bindText(it, "hsn", { inputmode:"numeric" }, upd)),
+        field("HSN/SAC", hsnIn),
         field("Qty", bindText(it, "qty", { type:"number", min:0, step:"any" }, upd)),
         field("Unit", bindText(it, "unit", { placeholder:"Nos" }, upd)),
         field("Rate (₹)", bindText(it, "rate", { type:"number", min:0, step:"any" }, upd)),
-        field("GST %", g), tot
+        field("GST %", g), gstNote, tot
       ]);
       var t0 = num(it.qty) * num(it.rate); tot.textContent = "Taxable ₹ " + money(t0) + "  ·  with GST ₹ " + money(t0 * (1 + num(it.gst) / 100));
       list.appendChild(row);
