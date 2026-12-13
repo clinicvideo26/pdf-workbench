@@ -509,7 +509,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .steps li:not(:last-child)::after{content:"";position:absolute;top:21px;left:54px;right:-22px;border-top:2px dashed var(--line)}
 .steps h3{font:700 19px var(--font-display);margin:0 0 6px;letter-spacing:-.01em}
 .steps p{margin:0;color:var(--ink-soft);font-size:15px;line-height:1.55}
-.private{background:var(--ink);color:#e9ece6;border-radius:24px;padding:56px;display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center}
+.private{background:#18221e;border:1px solid rgba(255,255,255,.08);color:#e9ece6;border-radius:24px;padding:56px;display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center}
 .private h2{color:#fff;margin:0 0 14px}
 .private p{color:#b9bfb7;font-size:17px;line-height:1.6;margin:0}
 .private ul{list-style:none;margin:0;padding:0;display:grid;gap:18px}
@@ -703,7 +703,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         <ul>
           <li><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><div><b>Nothing to leak</b>We never receive your files, so there is nothing stored that could be lost or sold.</div></li>
           <li><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 12-5M19 12a7 7 0 0 1-12 5"/><path d="M17 3v4h-4M7 21v-4h4"/></svg><div><b>Works offline</b>After the first visit, the editor keeps working without internet.</div></li>
-          <li><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><div><b>No account</b>No email, no password, no tracking cookies.</div></li>
+          <li><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><div><b>Sign-in is optional</b>Editing PDFs needs no account and uses no tracking cookies. Sign in only if you want invoices and company details saved online for your team.</div></li>
         </ul>
       </div>
     </div>
@@ -3535,7 +3535,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261213-1730";
+  var BUILD = "20261213-2230";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
