@@ -41,6 +41,28 @@
     var a = new Uint8Array(n || 18), s = "", abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     crypto.getRandomValues(a); for (var i = 0; i < a.length; i++) s += abc[a[i] % abc.length]; return s;
   }
+  // ---- verification code: the public record holds only an encrypted copy of the
+  // invoice's key facts. The code (shared by the seller with their customer)
+  // is needed to open it; this site's database can't read it.
+  function makeCode() {
+    var a = new Uint8Array(8), abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", s = "";
+    crypto.getRandomValues(a); for (var i = 0; i < 8; i++) s += abc[a[i] % 32];
+    return s.slice(0, 4) + "-" + s.slice(4);
+  }
+  function b64(u8) { var s = ""; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+  function codeKey(code, salt) {
+    var norm = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return crypto.subtle.importKey("raw", new TextEncoder().encode(norm), "PBKDF2", false, ["deriveKey"]).then(function (base) {
+      return crypto.subtle.deriveKey({ name:"PBKDF2", salt:salt, iterations:250000, hash:"SHA-256" }, base, { name:"AES-GCM", length:256 }, false, ["encrypt", "decrypt"]);
+    });
+  }
+  function sealFacts(code, facts) {
+    var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    return codeKey(code, salt).then(function (key) {
+      return crypto.subtle.encrypt({ name:"AES-GCM", iv:iv }, key, new TextEncoder().encode(JSON.stringify(facts)));
+    }).then(function (ct) { return { salt:b64(salt), iv:b64(iv), ct:b64(new Uint8Array(ct)) }; });
+  }
+
   function friendly(e) {
     var c = (e && e.code) || "", m = (e && e.message) || String(e);
     if (/permission-denied|insufficient permissions/i.test(c + m)) return "You don't have permission to do that in this company.";
@@ -313,27 +335,36 @@
   }
   // allocate the next number, save the document and its public verification record, all in one transaction
   function issue(opts) {
-    // opts: { series, makeNumber(seq) -> string, inv, totals, summary }
-    var cref = FB.doc(db, "companies", S.cid, "counters", opts.series), vid = randId(18), aref = auditRef(), out = null;
+    // opts: { series, makeNumber(seq) -> string, inv, totals, summary, qr (default true) }
+    var withQr = opts.qr !== false;
+    var cref = FB.doc(db, "companies", S.cid, "counters", opts.series), vid = withQr ? randId(18) : "", aref = auditRef(), out = null;
+    var code = withQr ? makeCode() : "";
+    // The number isn't known until the transaction runs, so the sealed record is
+    // made inside it; the key is derived first (it is the slow part).
     return FB.runTransaction(db, function (tx) {
       return tx.get(cref).then(function (c) {
         var seq = (c.exists() ? c.data().n : 0) + 1, number = opts.makeNumber(seq), id = opts.series + "_" + seq;
-        var iref = FB.doc(db, "companies", S.cid, "invoices", id);
-        if (c.exists()) tx.update(cref, { n:seq }); else tx.set(cref, { n:1 });
         var sum = opts.summary;
-        tx.set(aref, auditData("doc.issue", { number:number, type:opts.inv.type, total:sum.total, buyer:sum.buyer }));
-        tx.set(iref, {
-          cid:S.cid, series:opts.series, seq:seq, number:number, type:opts.inv.type, status:"issued",
-          date:opts.inv.date, buyer:sum.buyer, buyerGstin:sum.buyerGstin || "", total:sum.total, taxable:sum.taxable, tax:sum.tax,
-          data:JSON.parse(JSON.stringify(Object.assign({}, opts.inv, { number:number }))),
-          verifyId:vid, payments:[], files:[], createdBy:S.user.uid, createdByEmail:(S.user.email || "").toLowerCase(),
-          createdAt:FB.serverTimestamp(), lastAudit:aref.id
+        var facts = { company:sum.company, gstin:sum.gstin || "", number:number, type:opts.inv.type, date:opts.inv.date, total:sum.total };
+        return (withQr ? sealFacts(code, facts) : Promise.resolve(null)).then(function (sealed) {
+          var iref = FB.doc(db, "companies", S.cid, "invoices", id);
+          if (c.exists()) tx.update(cref, { n:seq }); else tx.set(cref, { n:1 });
+          tx.set(aref, auditData("doc.issue", { number:number, type:opts.inv.type, total:sum.total, buyer:sum.buyer }));
+          tx.set(iref, {
+            cid:S.cid, series:opts.series, seq:seq, number:number, type:opts.inv.type, status:"issued",
+            date:opts.inv.date, buyer:sum.buyer, buyerGstin:sum.buyerGstin || "", total:sum.total, taxable:sum.taxable, tax:sum.tax,
+            data:JSON.parse(JSON.stringify(Object.assign({}, opts.inv, { number:number }))),
+            verifyId:vid, verifyCode:code, payments:[], files:[], createdBy:S.user.uid, createdByEmail:(S.user.email || "").toLowerCase(),
+            createdAt:FB.serverTimestamp(), lastAudit:aref.id
+          });
+          // Public record: no customer, no bank, no amounts in readable form - only
+          // whether it is issued or cancelled, plus the sealed facts.
+          if (withQr) tx.set(FB.doc(db, "verify", vid), {
+            cid:S.cid, inv:id, v:2, salt:sealed.salt, iv:sealed.iv, ct:sealed.ct,
+            status:"issued", replacedBy:"", issuedAt:FB.serverTimestamp()
+          });
+          out = { id:id, seq:seq, number:number, verifyId:vid, verifyUrl:withQr ? verifyUrl(vid) : null, verifyCode:code };
         });
-        tx.set(FB.doc(db, "verify", vid), {
-          cid:S.cid, inv:id, company:sum.company, gstin:sum.gstin || "", number:number, type:opts.inv.type, date:opts.inv.date,
-          buyer:sum.buyer, total:sum.total, bank:sum.bank || "", status:"issued", replacedBy:"", issuedAt:FB.serverTimestamp()
-        });
-        out = { id:id, seq:seq, number:number, verifyId:vid, verifyUrl:verifyUrl(vid) };
       });
     }).then(function () { return out; });
   }
@@ -347,7 +378,7 @@
     var b = FB.writeBatch(db), a = auditRef();
     b.set(a, auditData("doc.cancel", { number:row.number, reason:reason || "" }));
     b.update(FB.doc(db, "companies", S.cid, "invoices", row.id), { status:"cancelled", cancelReason:reason || "", cancelledAt:FB.serverTimestamp(), cancelledBy:S.user.uid, lastAudit:a.id });
-    b.update(FB.doc(db, "verify", row.verifyId), { status:"cancelled" });
+    if (row.verifyId) b.update(FB.doc(db, "verify", row.verifyId), { status:"cancelled" });
     return b.commit();
   }
 
@@ -701,7 +732,11 @@
           var acts = el("div", { style:"display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end" });
           acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Download", onclick:function () { hooks.redownload(row); } }));
           if (row.type !== "invoice" && !cancelled && RANK[S.role] >= 2) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Make invoice", title:"Start a tax invoice with the same customer and items", onclick:function () { hooks.convert(row); } }));
-          if (!cancelled) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Copy link", title:"Verification page link", onclick:function () {
+          if (!cancelled && row.verifyCode) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Copy code", title:"Verification code to share with your customer", onclick:function () {
+            var msg = "Verification code for " + row.number + ": " + row.verifyCode;
+            (navigator.clipboard ? navigator.clipboard.writeText(row.verifyCode) : Promise.reject()).then(function () { toast("Code copied: " + row.verifyCode); }, function () { window.prompt(msg, row.verifyCode); });
+          } }));
+          if (!cancelled && row.verifyId) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Copy link", title:"Verification page link", onclick:function () {
             var url = verifyUrl(row.verifyId);
             (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast("Verification link copied."); }, function () { window.prompt("Verification link:", url); });
           } }));

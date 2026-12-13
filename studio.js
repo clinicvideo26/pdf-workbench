@@ -622,8 +622,9 @@
           var vn = vq.getModuleCount(), vs = 54, vc = vs / vn, vx = R - 150 - vs - 18, vy = box.top - 4;
           for (var r3 = 0; r3 < vn; r3++) for (var c3 = 0; c3 < vn; c3++) if (vq.isDark(r3, c3)) rect(page, vx + c3 * vc, vy + r3 * vc, vc + 0.05, vc + 0.05, INK);
           T(page, "Scan to verify", vx + vs / 2, vy + vs + 9, 6.8, B, GREY, { align:"center" });
-          y = Math.max(y, vy + vs + 16);
-        } else if (cloud() && !inv.verifyUrl) {
+          T(page, "Code from seller", vx + vs / 2, vy + vs + 17, 6, F, GREY, { align:"center" });
+          y = Math.max(y, vy + vs + 24);
+        } else if (cloud() && !inv.verifyUrl && !inv.noQr && !inv.issued) {
           var px = R - 150 - 54 - 18, pyy = box.top - 4;
           rect(page, px, pyy, 54, 54, null, { border:LINE, bw:0.8 });
           T(page, "QR added", px + 27, pyy + 24, 6.5, F, GREY, { align:"center" });
@@ -921,7 +922,7 @@
         clients = [Object.assign({}, inv.client)].concat(clients.filter(function (x) { return (x.name || "").toLowerCase() !== inv.client.name.toLowerCase(); }));
       }
       C.saveProducts(inv.items).then(function () { return C.listProducts(); }).then(function (p) { products = p; fillClientList(); })["catch"](function () {});
-      inv = Object.assign(newInvoice(inv.type), { format:inv.format, showBank:inv.showBank, showUpi:inv.showUpi, showSign:inv.showSign, showStamp:inv.showStamp });
+      inv = Object.assign(newInvoice(inv.type), { format:inv.format, showBank:inv.showBank, showUpi:inv.showUpi, showSign:inv.showSign, showStamp:inv.showStamp, noQr:inv.noQr });
       saveInv();
       if (tab === "invoice") setTimeout(function () { open("invoice"); }, 0);
       return;
@@ -1024,16 +1025,18 @@
     var C = cloud();
     if (!C.can("staff")) return Promise.reject(new Error("Viewers can't issue documents. Ask the owner to make you Staff or Admin."));
     var c = calc(), r2 = function (n) { return Math.round(n * 100) / 100; };
-    var ac = String(profile.bankAc || "");
     status("Saving to " + C.state().company.name + "…");
     inv.profileId = profiles.active;
     return C.issue({
-      series:series(), makeNumber:cloudNumber, inv:inv,
+      series:series(), makeNumber:cloudNumber, inv:inv, qr:!inv.noQr,
       summary:{ total:r2(c.total), taxable:r2(c.sub - c.disc), tax:r2(c.taxTotal), buyer:inv.client.name || "", buyerGstin:inv.client.gstin || "",
-        company:profile.name || C.state().company.name, gstin:profile.gstin || "",
-        bank:ac ? [profile.bankName, "A/c ending " + ac.slice(-4), profile.bankIfsc ? "IFSC " + profile.bankIfsc : ""].filter(Boolean).join(", ") : "" }
+        company:profile.name || C.state().company.name, gstin:profile.gstin || "" }
     }).then(function (r) {
-      inv.number = r.number; inv.verifyUrl = r.verifyUrl; inv.autoNumber = false;
+      inv.number = r.number; inv.verifyUrl = r.verifyUrl; inv.autoNumber = false; inv.issued = true;
+      if (r.verifyCode) {
+        inv.verifyCode = r.verifyCode;
+        C.toast(r.number + " saved. Verification code: " + r.verifyCode + " - send it to your customer. It's also under Documents (Copy code).");
+      }
       lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf";
       return loadLibs().then(buildInvoice);
     }).then(function (bytes) { lastBytes = bytes; return renderPreview(bytes, $("stPages"), previewWidth()); });
@@ -1041,7 +1044,7 @@
   function redownload(row) {
     var C = cloud(), keep = inv, keepP = profile, pid = row.data && row.data.profileId;
     if (pid && cloudProfiles && cloudProfiles[pid] && pid !== profiles.active) profile = Object.assign({}, DEFAULT_PROFILE, cloudProfiles[pid]);
-    inv = Object.assign({}, row.data, { number:row.number, verifyUrl:C.verifyUrl(row.verifyId), cancelled:row.status === "cancelled" });
+    inv = Object.assign({}, row.data, { number:row.number, verifyUrl:row.verifyId ? C.verifyUrl(row.verifyId) : null, issued:true, cancelled:row.status === "cancelled" });
     var name = (DOC_TYPES[row.type] ? DOC_TYPES[row.type].title.toLowerCase().replace(/ /g, "-") : "document") + "-" + row.number.replace(/[^\w-]+/g, "-") + (row.status === "cancelled" ? "-cancelled" : "") + ".pdf";
     loadLibs().then(buildInvoice).then(function (bytes) {
       inv = keep; profile = keepP;
@@ -1491,7 +1494,12 @@
       field(DOC_TYPES[inv.type].dueLabel, bindText(inv, "due", { type:"date" }, up)),
       field("PO / reference (optional)", bindText(inv, "ref", {}, up))
     ]));
-    if (cloud()) f.appendChild(el("p", { "class":"st-hint", text:"Saved online for " + window.PWCloud.state().company.name + ". The number is fixed when you download, and the document gets a verification QR." }));
+    if (cloud()) {
+      var qrBox = el("input", { type:"checkbox" }); qrBox.checked = !inv.noQr;
+      qrBox.addEventListener("change", function () { inv.noQr = !qrBox.checked; up(); });
+      f.appendChild(el("label", { "class":"st-check" }, [qrBox, "Add a verification QR"]));
+      f.appendChild(el("p", { "class":"st-hint", text:"Saved online for " + window.PWCloud.state().company.name + ". The number is fixed when you download. With the QR, you get a verification code to send your customer: the QR shows nothing until that code is entered, and it never shows bank details or the customer's name." }));
+    }
 
     f.appendChild(el("h3", { text:inv.type === "quotation" ? "Quotation for" : "Bill to" }));
     var cl = inv.client;
@@ -1523,8 +1531,14 @@
     inv.items.forEach(function (it, i) {
       var tot = el("div", { "class":"line-total" });
       function upd() { var t = num(it.qty) * num(it.rate); tot.textContent = "Taxable ₹ " + money(t) + "  ·  with GST ₹ " + money(t * (1 + num(it.gst) / 100)); up(); }
-      var g = el("select"); GST_RATES.forEach(function (r) { g.appendChild(el("option", { value:r, text:r + "%" })); });
-      g.value = String(it.gst); g.addEventListener("change", function () { it.gst = num(g.value); upd(); });
+      // Any rate can be typed; the usual rates are offered as suggestions, so a
+      // change in GST rates never needs a new version of the site.
+      if (!document.getElementById("stGstRates")) {
+        var dl = el("datalist", { id:"stGstRates" }); GST_RATES.forEach(function (r) { dl.appendChild(el("option", { value:r })); });
+        document.body.appendChild(dl);
+      }
+      var g = el("input", { type:"number", min:"0", max:"100", step:"0.01", inputmode:"decimal", list:"stGstRates", title:"GST rate in %. Pick a common rate or type any rate." });
+      g.value = String(it.gst); g.addEventListener("input", function () { var v = num(g.value); if (v < 0 || v > 100) return; it.gst = v; upd(); });
       var row = el("div", { "class":"st-item" }, [
         inv.items.length > 1 ? el("button", { "class":"x", type:"button", title:"Remove item", text:"✕", onclick:function () { inv.items.splice(i, 1); saveInv(); open("invoice"); } }) : null,
         field("Description", bindText(it, "desc", { placeholder:"Quartz grit, 25 kg bag", list:"stProducts", autocomplete:"off" }, function () {
@@ -1536,7 +1550,7 @@
         field("Qty", bindText(it, "qty", { type:"number", min:0, step:"any" }, upd)),
         field("Unit", bindText(it, "unit", { placeholder:"Nos" }, upd)),
         field("Rate (₹)", bindText(it, "rate", { type:"number", min:0, step:"any" }, upd)),
-        field("GST", g), tot
+        field("GST %", g), tot
       ]);
       var t0 = num(it.qty) * num(it.rate); tot.textContent = "Taxable ₹ " + money(t0) + "  ·  with GST ₹ " + money(t0 * (1 + num(it.gst) / 100));
       list.appendChild(row);

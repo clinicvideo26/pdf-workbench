@@ -44,6 +44,42 @@ footer a{color:inherit}
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
   function inr(n) { return "₹ " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 }); }
   function date(iso) { var d = new Date(iso + "T00:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-IN", { day:"numeric", month:"long", year:"numeric" }); }
+  function show(v, f) {
+    var cancelled = v.status === "cancelled";
+    var rows = [["Document", (TYPE[f.type] || "Document") + " " + f.number], ["Date", date(f.date)]];
+    var html = '<div class="band ' + (cancelled ? "bad" : "ok") + '">' + (cancelled ? BAD : OK) + '<div><h1>' +
+      (cancelled ? "This document was cancelled" : "Genuine document") + '</h1><p>' +
+      (cancelled ? (v.replacedBy ? "It was replaced by " + esc(v.replacedBy) + ". Do not pay against this one." : "Do not pay against it. Ask the company for the current document.")
+                 : "These details match the company's record. Check them against the paper or PDF you have.") + '</p></div></div><dl>';
+    html += '<div class="r"><dt>Issued by</dt><dd><b>' + esc(f.company) + '</b>' + (f.gstin ? "<br><span style='font-weight:400;font-size:13px'>GSTIN " + esc(f.gstin) + "</span>" : "") + '</dd></div>';
+    rows.forEach(function (r) { html += '<div class="r"><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>'; });
+    html += '<div class="r total"><dt>Total</dt><dd>' + inr(f.total) + '</dd></div></dl>';
+    html += '<div class="note">If the amount or any detail on your copy is different from this page, the copy has been altered. Before paying, confirm the bank account with ' + esc(f.company) + ' using a phone number you already know.</div>';
+    card.innerHTML = html;
+    document.title = (cancelled ? "Cancelled: " : "Verified: ") + f.number + " · " + f.company;
+  }
+  function unb64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function open2(v, code) {
+    var norm = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return crypto.subtle.importKey("raw", new TextEncoder().encode(norm), "PBKDF2", false, ["deriveKey"]).then(function (base) {
+      return crypto.subtle.deriveKey({ name:"PBKDF2", salt:unb64(v.salt), iterations:250000, hash:"SHA-256" }, base, { name:"AES-GCM", length:256 }, false, ["decrypt"]);
+    }).then(function (key) {
+      return crypto.subtle.decrypt({ name:"AES-GCM", iv:unb64(v.iv) }, key, unb64(v.ct));
+    }).then(function (buf) { return JSON.parse(new TextDecoder().decode(buf)); });
+  }
+  function askCode(v, wrong) {
+    card.innerHTML = '<div class="band wait"><div><h1>Enter the verification code</h1><p>The seller sends this code with the invoice. Nothing about the document is shown without it.</p></div></div>' +
+      '<form id="cf" style="padding:18px 20px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="12" aria-label="Verification code" style="flex:1;min-width:150px;font:inherit;font-size:18px;letter-spacing:2px;padding:10px 12px;border:1px solid #c9ccd1;border-radius:8px">' +
+      '<button style="font:inherit;font-weight:600;padding:10px 18px;border:0;border-radius:8px;background:#1f5f4a;color:#fff;cursor:pointer">Check</button></form>' +
+      (wrong ? '<div class="note" style="color:#a3261d">That code doesn\'t match this document. Check it with the seller and try again.</div>' : '');
+    var input = document.getElementById("code"); input.focus();
+    document.getElementById("cf").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var btn = this.querySelector("button"); btn.disabled = true; btn.textContent = "Checking…";
+      open2(v, input.value).then(function (facts) { show(v, facts); }, function () { setTimeout(function () { askCode(v, true); }, 800); });
+    });
+  }
   function fail(title, msg) { card.innerHTML = '<div class="band bad">' + BAD + '<div><h1>' + esc(title) + '</h1><p>' + esc(msg) + '</p></div></div>'; }
   var m = /^\/v\/([A-Za-z0-9]{10,40})\/?$/.exec(location.pathname) || /[?&]id=([A-Za-z0-9]{10,40})/.exec(location.search);
   if (!m) { fail("No document code", "This link is incomplete. Scan the QR code on the document again."); return; }
@@ -51,19 +87,8 @@ footer a{color:inherit}
   var FB = window.FB, db = FB.getFirestore(FB.initializeApp(window.PW_FIREBASE));
   FB.getDoc(FB.doc(db, "verify", m[1])).then(function (d) {
     if (!d.exists()) { fail("Not a genuine document", "No document with this code was issued through PDF Workbench. Do not pay against it, and contact the company directly using details you already trust."); return; }
-    var v = d.data(), cancelled = v.status === "cancelled";
-    var rows = [["Issued by", v.company + (v.gstin ? "<br><span style='font-weight:400;font-size:13px'>GSTIN " + esc(v.gstin) + "</span>" : ""), true],
-      ["Document", (TYPE[v.type] || "Document") + " " + v.number], ["Date", date(v.date)], ["Issued to", v.buyer || "—"]];
-    if (v.bank) rows.push(["Pay only to", v.bank]);
-    var html = '<div class="band ' + (cancelled ? "bad" : "ok") + '">' + (cancelled ? BAD : OK) + '<div><h1>' +
-      (cancelled ? "This document was cancelled" : "Genuine document") + '</h1><p>' +
-      (cancelled ? (v.replacedBy ? "It was replaced by " + esc(v.replacedBy) + ". Do not pay against this one." : "Do not pay against it. Ask the company for the current document.")
-                 : "These details match the company's record. Check them against the paper or PDF you have.") + '</p></div></div><dl>';
-    rows.forEach(function (r) { html += '<div class="r"><dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? "<b>" + esc(v.company) + "</b>" + (v.gstin ? "<br><span style='font-weight:400;font-size:13px'>GSTIN " + esc(v.gstin) + "</span>" : "") : esc(r[1])) + '</dd></div>'; });
-    html += '<div class="r total"><dt>Total</dt><dd>' + inr(v.total) + '</dd></div></dl>';
-    html += '<div class="note">If the amount, bank account or any detail on your copy is different from this page, the copy has been altered. Contact ' + esc(v.company) + ' using a phone number you already know before paying.</div>';
-    card.innerHTML = html;
-    document.title = (cancelled ? "Cancelled: " : "Verified: ") + v.number + " · " + v.company;
+    var v = d.data();
+    if (v.v === 2) askCode(v); else show(v, v);   // older records: shown without customer or bank
   })["catch"](function (e) {
     fail("Could not check right now", /offline|unavailable|network/i.test(String(e && (e.code || e.message))) ? "No internet connection. Try again in a moment." : "Please try again in a moment.");
   });

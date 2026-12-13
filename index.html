@@ -100,7 +100,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .rail{border-right:1px solid var(--line);padding:12px 10px}
 .inspector{border-left:1px solid var(--line);padding:14px}
 .stage{min-width:0;min-height:0;overflow:auto;padding:20px 16px 80px;display:flex;
-  flex-direction:column;align-items:center;gap:18px}
+  flex-direction:column;align-items:flex-start;gap:18px}
+/* centred when the page fits; when it is wider than the screen it starts at the
+   left edge, so the whole page can be scrolled to (plain centring cuts off the left side) */
+.stage>*{margin-left:auto;margin-right:auto}
 
 .rail-h,.grp-h{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;
   color:var(--ink-soft);margin:0 0 9px}
@@ -525,7 +528,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   .lfoot .cols{grid-template-columns:1fr 1fr}
 }
 @media (max-width:640px){
-  .lnav a.opt{display:none}
+  .lnav .opt{display:none}
+  .lnav .btn-cta{white-space:nowrap;flex-shrink:0}
+  .lnav .brand{min-width:0}
   .hero{padding:36px 0 48px}
   .tools{grid-template-columns:1fr}
   .steps{grid-template-columns:1fr;gap:26px}
@@ -586,6 +591,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
             <button class="linkbtn" type="button" data-pics>Convert JPG to PDF</button>
             <button class="linkbtn" type="button" id="btnBlank">Start a blank page</button>
           </div>
+          <p class="or" style="margin-top:10px">PDFs stay on your device. Optional sign-in saves invoice and company data online.</p>
         </div>
         <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Free, no sign-up</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>No watermark</span><span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Works on phone and desktop</span></div>
       </div>
@@ -677,7 +683,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <details><summary>Will edited text look like the rest of the document?</summary><p>The editor picks the closest matching font, size and weight. If it guesses wrong, use the B and Aa buttons on the text box to change weight and font.</p></details>
       <details><summary>Can I edit scanned documents and photos?</summary><p>Yes. Open the scan and click Make text editable. Recognition runs in your browser (about 10 MB downloads the first time). It can misread some characters, so check the words. English only for now.</p></details>
       <details><summary>Can I undo a change?</summary><p>Yes. Undo and Redo cover every change, including moves, resizes and text edits. Use Ctrl+Z and Ctrl+Y, or the buttons in the toolbar.</p></details>
-      <details><summary>Where are my company details and invoices saved?</summary><p>Only in your browser, on this device. Use Save settings file in Company profile to move them to another computer or share them with your team.</p></details>
+      <details><summary>Where are my company details and invoices saved?</summary><p>Your PDFs are never uploaded: editing always happens on your device. Company details and invoices are saved in your browser on this device unless you choose to sign in. If you sign in, they are also saved online in your company's private space so your team can use them from any computer (see the <a href="privacy.html">Privacy Policy</a>). Without signing in, use Save settings file in Company profile to move them to another computer.</p></details>
       <details><summary>Does Whiteout permanently remove text?</summary><p>No. Whiteout and text edits cover the original visually, but the old text can still be inside the file. Don't rely on them to remove confidential information.</p></details>
       <details><summary>Which browsers are supported?</summary><p>Current versions of Chrome, Edge, Firefox and Safari, on desktop and mobile.</p></details>
     </div></div>
@@ -893,7 +899,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     { id:"ellipse",   label:"Ellipse",   hint:"Drag to draw an ellipse." },
     { id:"line",      label:"Line",      hint:"Drag to draw a line." },
     { id:"arrow",     label:"Arrow",     hint:"Drag to draw an arrow." },
-    { id:"whiteout",  label:"Whiteout",  hint:"Drag to cover something with white." },
+    { id:"whiteout",  label:"Whiteout",  hint:"Drag to cover something with white. Note: this only hides it from view. The original text is still inside the file and can be copied out, so don't use Whiteout to remove private details." },
     { id:"sign",      label:"Signature", hint:"Click the page to place your signature." },
     { id:"image",     label:"Image",     hint:"Click the page to place an image." }
   ];
@@ -2284,6 +2290,9 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     });
   }
 
+  function hasWhiteout() {
+    return pages.some(function (p) { return !p.deleted && p.objs && p.objs.some(function (o) { return o.t === "whiteout"; }); });
+  }
   function save() {
     if (busy) { say("Still working on the last step. Try again in a moment."); return; }
     busy = true;
@@ -2292,7 +2301,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       $("outName").value = t.name;
       say("Building the file…");
       return build().then(function (bytes) { return t.write(bytes); })
-        .then(function () { busy = false; var m = "Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : ""); say(m); toast(m, !!t.note); });
+        .then(function () { busy = false; var m = "Saved " + t.name + " to " + (t.where || "your computer") + "." + (t.note ? " " + t.note : "") + (hasWhiteout() ? " Whiteout only covers text visually: the original is still inside the file." : ""); say(m); toast(m, !!t.note); });
     })["catch"](function (e) {
       busy = false;
       if (e && e.cancelled) say("Save cancelled.");
@@ -2745,6 +2754,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     }
     tool = id;
     $("toolHint").textContent = t.hint;
+    if (t.id === "whiteout") say("Whiteout only hides text from view: the original stays inside the file and can be copied out.");
     document.body.classList.toggle("mode-text", tool === "text");
     groupBtns.forEach(function (g) {
       var on = g.tools.indexOf(tool) >= 0;
@@ -3491,7 +3501,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261210-1400";
+  var BUILD = "20261213-1500";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
