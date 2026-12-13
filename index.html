@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <base href="/">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>PDF Workbench: free PDF editor that never uploads your file</title>
-<meta name="description" content="Free online PDF editor that works in your browser. Edit existing text, sign, add stamps, fill forms, merge and reorder pages, convert JPG to PDF and edit scanned PDFs. Your files never leave your device.">
+<title>PDF Workbench: GST invoices, letterheads and PDF tools for your company</title>
+<meta name="description" content="Your company's paperwork in one place: GST invoices and quotations, letters on your letterhead, and PDFs you can sign, stamp, fill and edit. Free, in your browser. Your files never leave your device.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://apis.google.com; worker-src 'self' blob:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://*.googleapis.com https://*.firebaseapp.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#0f7b5f">
@@ -16,14 +16,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PDF Workbench">
-<meta property="og:title" content="PDF Workbench: edit any PDF without uploading it">
-<meta property="og:description" content="Edit text, sign, stamp, fill forms and fix scanned pages, free, in your browser. Your files never leave your device.">
+<meta property="og:title" content="PDF Workbench: your company's paperwork, done in minutes">
+<meta property="og:description" content="GST invoices and quotations, letters on your letterhead, and PDFs signed, stamped and filled in. Free, in your browser. Your files never leave your device.">
 <meta property="og:url" content="https://pdf-workbench.onrender.com/">
 <meta property="og:image" content="https://pdf-workbench.onrender.com/icons/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/instrument-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PDF Workbench","url":"https://pdf-workbench.onrender.com/","applicationCategory":"BusinessApplication","operatingSystem":"Any","browserRequirements":"Requires a modern browser","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"description":"Free online PDF editor that runs in your browser: edit text, sign, stamp, fill forms, merge pages, JPG to PDF and edit scanned documents. Files never leave your device."}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PDF Workbench","url":"https://pdf-workbench.onrender.com/","applicationCategory":"BusinessApplication","operatingSystem":"Any","browserRequirements":"Requires a modern browser","offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"description":"Company paperwork in your browser: GST invoices and quotations, letters on your letterhead, and PDFs you can sign, stamp, fill and edit. Files never leave your device."}</script>
 <style>
 @font-face{font-family:'Instrument Sans';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/instrument-sans-latin-400-normal.woff2) format('woff2')}
 @font-face{font-family:'Instrument Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/instrument-sans-latin-500-normal.woff2) format('woff2')}
@@ -439,6 +439,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .upload{display:inline-flex;align-items:center;gap:12px;background:var(--accent);color:#fff;border:0;border-radius:12px;
   padding:17px 30px;font:600 18px var(--font-ui);cursor:pointer;box-shadow:0 6px 18px rgba(15,123,95,.28);width:100%;justify-content:center}
 .upload:hover{filter:brightness(1.07)}
+.hero-acts{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:520px;margin:0 0 16px}
+.hero-acts .upload{padding:15px 18px;font-size:17px}
+.upload.alt{background:var(--panel);color:var(--ink);border:1.5px solid var(--line);box-shadow:none}
+.upload.alt svg{stroke:var(--accent)}
+.drop .upload.alt{font-size:16px;padding:13px 18px}
+@media (max-width:480px){.hero-acts{grid-template-columns:1fr}}
+.jobs{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:26px}
+.job{text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 20px 18px;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;gap:6px}
+.job:hover{border-color:var(--accent)}
+.job b{font-size:17px}
+.job span{color:var(--ink-soft);font-size:14.5px;line-height:1.5}
+.job em{font-style:normal;color:var(--accent);font-weight:600;font-size:14px;margin-top:4px}
+@media (max-width:640px){.jobs{grid-template-columns:1fr}}
 .upload svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .drop .or{margin:14px 0 0;color:var(--ink-soft);font-size:14px;text-align:center}
 .drop .alts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 18px;margin-top:12px;font-size:14px}
@@ -579,11 +592,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   <header class="hero">
     <div class="wrap">
       <div>
-        <h1>Edit any PDF <span class="hl">without uploading&nbsp;it.</span></h1>
-        <p class="lead">Change the existing text, sign, stamp, fill forms and fix scanned pages. It all happens in your browser, so your documents stay on your computer.</p>
+        <h1>Your company's paperwork, <span class="hl">done in&nbsp;minutes.</span></h1>
+        <p class="lead">GST invoices and quotations, letters on your own letterhead, and PDFs signed, stamped and filled in. All in your browser, so your documents stay on your computer.</p>
+        <div class="hero-acts">
+          <button class="upload" type="button" data-intent="create-invoice">
+            <svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Create a GST invoice
+          </button>
+          <button class="upload alt" type="button" data-intent="create-letter">
+            <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>Write a letter
+          </button>
+        </div>
         <div class="drop" id="dropZone">
-          <button class="upload" type="button" id="btnUpload">
-            <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Open a PDF
+          <button class="upload alt" type="button" id="btnUpload">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Open a PDF to sign, stamp or edit
           </button>
           <p class="or">or drop a PDF anywhere on this page</p>
           <div class="alts">
@@ -622,10 +643,23 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     </div>
   </header>
 
+  <section class="section" id="paperwork">
+    <div class="wrap">
+      <h2>What it does for your company</h2>
+      <p class="sub">The documents a small business sends out every day, with your logo, GSTIN, signature and stamp already on them.</p>
+      <div class="jobs">
+        <button class="job" type="button" data-intent="create-invoice"><b>GST invoices and quotations</b><span>Tax invoices, quotations and proformas with CGST and SGST or IGST worked out from the place of supply, numbered in order. Add a verification QR so customers can check an invoice is genuine.</span><em>Create an invoice</em></button>
+        <button class="job" type="button" data-intent="create-letterhead"><b>Letters on your letterhead</b><span>Your company details, logo and colour on every letter, with signatures for up to four directors and your company stamp.</span><em>Set up your letterhead</em></button>
+        <button class="job" type="button" data-intent="sign"><b>Sign, stamp and fill PDFs</b><span>Sign agreements, put your stamp on documents, fill in forms and fix text in a PDF you received, without printing or scanning.</span><em>Open a PDF</em></button>
+        <button class="job" type="button" data-intent="create-invoice"><b>Your team, with a full record</b><span>Sign in to keep invoices and company details online for your team, with roles for owner, admin, staff and viewer, and a history of who did what that can't be changed.</span><em>Sign in from the invoice page</em></button>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="all-tools">
     <div class="wrap">
-      <h2>Pick what you need to do</h2>
-      <p class="sub">Create invoices and letters on your own letterhead, or open a PDF to sign, stamp and fix it. Everything stays on your device.</p>
+      <h2>All PDF tools</h2>
+      <p class="sub">Everything else you need to do with a PDF. It all runs in your browser and your files stay on your device.</p>
       <div class="tools">
       <button class="tool" type="button" data-intent="create-invoice"><span class="ti"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span><b>Invoice &amp; quotation</b><span>GST invoices, quotations and proformas with your logo, bank details and stamp.</span></button>
       <button class="tool" type="button" data-intent="create-letterhead"><span class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16"/><circle cx="8" cy="5.5" r="1"/><path d="M8 12h8M8 15h8M8 18h5"/></svg></span><b>Letterhead</b><span>Pick a design or upload yours. Your logo and address fill in automatically.</span></button>
@@ -3501,7 +3535,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261213-1500";
+  var BUILD = "20261213-1630";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
