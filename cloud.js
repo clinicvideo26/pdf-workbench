@@ -553,6 +553,21 @@
   }
 
   // ---------------- UI: account button + menu (in the Create bar) ----------------
+  // "Furaise Minerals Private Limited" → "Furaise Minerals" for the button; the full name stays in the menu and on documents
+  function shortName(n) {
+    var t = String(n || "").replace(/[\s,]+(private|pvt\.?)\s*(limited|ltd\.?)\s*$/i, "").replace(/[\s,]+(limited|ltd\.?|llp|opc)\s*$/i, "").trim();
+    return t || String(n || "");
+  }
+  var menuOpener = null;
+  function openMenu() { return menuOpener ? menuOpener() : false; }
+  // the home page shows who is signed in without loading the online-accounts code; keep its note current
+  listeners.push(function () {
+    if (!S.loaded) return;
+    try {
+      if (S.user && S.company) localStorage.setItem("pw.acctName", shortName(S.company.name));
+      else localStorage.removeItem("pw.acctName");
+    } catch (e) {}
+  });
   function mountAccount(slot, hooks) {
     css();
     function initials(s) { return String(s || "?").trim().split(/\s+/).map(function (w) { return w[0]; }).join("").slice(0, 2).toUpperCase(); }
@@ -564,17 +579,18 @@
         slot.appendChild(el("button", { "class":"pwc-acct out", type:"button", html:'<span class="nm">Sign in</span>', title:"Save invoices online and share with your team", onclick:function () { openSignIn(); } }));
         return;
       }
-      var label = S.company ? S.company.name : "Set up company";
+      var label = S.company ? shortName(S.company.name) : "Set up company";
       var av = el("span", { "class":"av" });
       if (S.user.photoURL) av.appendChild(el("img", { src:S.user.photoURL, alt:"", referrerpolicy:"no-referrer" })); else av.textContent = initials(S.user.displayName || S.user.email);
-      var b = el("button", { "class":"pwc-acct", type:"button", "aria-haspopup":"menu", title:(S.user.email || "") + (S.role ? " · " + ROLES[S.role] : "") }, [av, el("span", { "class":"nm", text:label })]);
+      var b = el("button", { "class":"pwc-acct", type:"button", "aria-haspopup":"menu", title:(S.company ? S.company.name + "\n" : "") + (S.user.email || "") + (S.role ? " · " + ROLES[S.role] : "") }, [av, el("span", { "class":"nm", text:label })]);
       b.addEventListener("click", function (e) { e.stopPropagation(); if (!S.company) openSetup(hooks.prefill && hooks.prefill()); else toggleMenu(b); });
       slot.appendChild(b);
+      menuOpener = function () { if (!S.company || !b.isConnected) return false; if (!$("pwcMenu")) toggleMenu(b); return true; };
     }
     function toggleMenu(anchor) {
       var old = $("pwcMenu"); if (old) { old.remove(); return; }
       var m = el("div", { "class":"pwc-menu", id:"pwcMenu", role:"menu" });
-      m.appendChild(el("div", { "class":"who" }, [el("b", { text:S.user.displayName || S.user.email }), (S.user.email || "") + " · " + ROLES[S.role]]));
+      m.appendChild(el("div", { "class":"who" }, [el("b", { text:S.company.name }), (S.user.email || "") + " · " + ROLES[S.role]]));
       if (S.memberships.length > 1) S.memberships.forEach(function (ms) {
         m.appendChild(el("button", { type:"button", "class":"co" + (ms.cid === S.cid ? " on" : ""), text:ms.companyName || ms.cid, onclick:function () { m.remove(); selectCompany(ms.cid); } }));
       });
@@ -765,7 +781,7 @@
     init:init, prepare:prepare, configured:function () { return !!CONFIG; }, state:function () { return S; },
     on:function (f) { listeners.push(f); }, active:function () { return !!(S.user && S.cid); },
     can:function (r) { return !!S.role && RANK[S.role] >= RANK[r]; },
-    signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount,
+    signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName,
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
     renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl

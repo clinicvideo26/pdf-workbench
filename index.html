@@ -420,6 +420,12 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .lnav .sp{flex:1}
 .lnav .navlink{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:15px}
 .lnav .navlink:hover{color:var(--ink)}
+.home-acct{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:5px 12px 5px 6px;font:600 14px var(--font-ui);cursor:pointer;max-width:220px;flex-shrink:1;min-width:0}
+.home-acct[hidden]{display:none}
+.home-acct:hover{border-color:var(--accent)}
+.home-acct .av{width:26px;height:26px;border-radius:50%;background:var(--accent-wash);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px;flex:none}
+.home-acct .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:560px){.home-acct .nm{display:none}.home-acct{padding:5px}}
 .brand{font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.01em}
 .brand .mark{width:30px;height:30px;flex:0 0 auto}
 #docname{font:400 14px var(--font-ui);color:var(--ink-soft);letter-spacing:0}
@@ -589,6 +595,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <a href="#how" class="opt">How it works</a>
       <a href="#private" class="opt">Privacy</a>
       <a href="#faq" class="opt">Questions</a>
+      <button class="home-acct" type="button" id="homeAcct" hidden title="Your company: saved documents, team and sign-out"><span class="av"></span><span class="nm"></span></button>
       <button class="btn-cta" type="button" data-upload>Open a PDF</button>
     </div>
   </nav>
@@ -3541,7 +3548,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261214-1700";
+  var BUILD = "20261214-1830";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3596,7 +3603,30 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     document.body.classList.add("in-editor");
     go("/edit", true);
   }
+  // signed-in company on the home page: read from a note the account code keeps, so visitors
+  // who never signed in don't load it. Clicking opens the workspace with the account menu.
+  function paintHomeAcct() {
+    var b = $("homeAcct"); if (!b) return;
+    var n = null; try { n = localStorage.getItem("pw.acctName"); } catch (e) {}
+    b.hidden = !n;
+    if (!n) return;
+    b.querySelector(".nm").textContent = n;
+    b.querySelector(".av").textContent = n.trim().split(/\s+/).map(function (w) { return w[0]; }).join("").slice(0, 2).toUpperCase();
+  }
+  (function () {
+    var b = $("homeAcct"); if (!b) return;
+    paintHomeAcct();
+    b.addEventListener("click", function () {
+      showStudio("invoice");
+      var tries = 0;
+      (function wait() {
+        if (window.PWCloud && window.PWCloud.openMenu && window.PWCloud.openMenu()) return;
+        if (++tries < 40) setTimeout(wait, 250);
+      })();
+    });
+  })();
   function showLanding(push) {
+    paintHomeAcct();
     closeMenus();
     $("app").hidden = true; $("studio").hidden = true; $("toolview").hidden = true; $("landing").hidden = false;
     document.body.classList.remove("in-editor");

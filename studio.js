@@ -1693,7 +1693,7 @@
     var root = $("studio"); root.textContent = "";
     var mark = '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>';
     var tabs = el("nav", { "class":"st-tabs", "aria-label":"Create" });
-    [["invoice", 'Invoice<span class="long"> &amp; quotation</span>'], ["letterhead", "Letterhead"], ["loads", '<span class="long">Load papers</span><span class="short">Loads</span>'], ["profile", '<span class="long">Company profile</span><span class="short">Profile</span>']].forEach(function (t) {
+    [["invoice", 'Invoice<span class="long"> &amp; quotation</span>'], ["loads", '<span class="long">Load papers</span><span class="short">Loads</span>'], ["letterhead", "Letterhead"], ["profile", '<span class="long">Company profile</span><span class="short">Profile</span>']].forEach(function (t) {
       tabs.appendChild(el("button", { type:"button", "class":"st-tab", "data-tab":t[0], html:t[1], onclick:function () { open(t[0]); } }));
     });
     root.appendChild(el("header", { "class":"st-bar" }, [
