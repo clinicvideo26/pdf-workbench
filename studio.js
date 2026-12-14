@@ -1659,6 +1659,12 @@
         el("div", { "class":"st-pages", id:"stPages" }),
         el("div", { "class":"st-actions" }, [
           el("div", { style:"flex-basis:100%" }, [el("div", { "class":"st-status", id:"stStatus" })]),
+          // phones: the preview sits below a long form, so one tap jumps between them
+          el("button", { "class":"st-btn st-phone-only", type:"button", id:"stJump", text:"Preview", onclick:function () {
+            var pages = $("stPages"), r = pages.getBoundingClientRect(), atPreview = r.top < window.innerHeight * 0.5;
+            (atPreview ? $("stForm") : pages).scrollIntoView({ behavior:"smooth", block:"start" });
+            this.textContent = atPreview ? "Preview" : "Back to form";
+          } }),
           el("button", { "class":"st-btn", type:"button", text:"Open in editor", title:"Add text, move things or annotate before saving", onclick:openInEditor }),
           el("button", { "class":"st-btn", type:"button", id:"stSaveAs", text:"Save as…", title:"Choose the folder and file name", hidden:!(window.PW && window.PW.pickSaveTarget), onclick:download }),
           el("button", { "class":"st-btn primary", type:"button", id:"stDownload", text:"Download PDF", onclick:function () { download(true); } })
