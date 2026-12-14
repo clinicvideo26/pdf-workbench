@@ -200,6 +200,14 @@
       s.onerror = function () { bad(new Error("Could not load " + src)); }; document.head.appendChild(s);
     });
   }
+  // load packets live in loads.js, fetched the first time the Loads tab is opened
+  var loadsP = null;
+  function loadLoads() {
+    if (window.PWLoads) return Promise.resolve();
+    if (!loadsP) loadsP = loadScript("loads.js?v=" + ((window.PW && window.PW.build) || "")).then(null, function (e) { loadsP = null; throw e; });
+    return loadsP;
+  }
+  var regenLoads = debounce(function () { if (tab === "loads") generate(); }, 350);
   function loadLibs() {
     if (libs) return libs;
     libs = Promise.all([
@@ -865,6 +873,12 @@
     status("Updating preview…");
     return loadLibs().then(function () {
       lastLogoRect = null; lastRects = {}; letterParts = [];
+      if (tab === "loads") {
+        return loadLoads().then(function () {
+          lastName = window.PWLoads.fileName();
+          return window.PWLoads.build({ fonts:fonts, fontkit:window.fontkit });
+        });
+      }
       if (tab === "invoice") { lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf"; return buildInvoice(); }
       if (tab === "letterhead") {
         if (lhMode === "letter") { lastName = "letter-" + (letter.date || today()) + ".pdf"; return buildLetter(false); }
@@ -877,7 +891,9 @@
       lastBytes = bytes;
       var pages = $("stPages");
       if (!bytes) {
-        pages.innerHTML = '<p class="st-empty">Choose a PDF to put your letterhead on. Each page keeps its content; the letterhead is drawn behind it.</p>';
+        pages.innerHTML = tab === "loads"
+          ? '<p class="st-empty">Start a new load or open one from the list. Its packet, with a first page listing every paper, appears here.</p>'
+          : '<p class="st-empty">Choose a PDF to put your letterhead on. Each page keeps its content; the letterhead is drawn behind it.</p>';
         status(""); return;
       }
       return renderPreview(bytes, pages, previewWidth()).then(function (n) {
@@ -1665,7 +1681,7 @@
     var root = $("studio"); root.textContent = "";
     var mark = '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>';
     var tabs = el("nav", { "class":"st-tabs", "aria-label":"Create" });
-    [["invoice", 'Invoice<span class="long"> &amp; quotation</span>'], ["letterhead", "Letterhead"], ["profile", '<span class="long">Company profile</span><span class="short">Profile</span>']].forEach(function (t) {
+    [["invoice", 'Invoice<span class="long"> &amp; quotation</span>'], ["letterhead", "Letterhead"], ["loads", '<span class="long">Load papers</span><span class="short">Loads</span>'], ["profile", '<span class="long">Company profile</span><span class="short">Profile</span>']].forEach(function (t) {
       tabs.appendChild(el("button", { type:"button", "class":"st-tab", "data-tab":t[0], html:t[1], onclick:function () { open(t[0]); } }));
     });
     root.appendChild(el("header", { "class":"st-bar" }, [
@@ -1837,9 +1853,13 @@
     if (window.PW && window.PW.studioTab) window.PW.studioTab(tab === "letterhead" && lhMode === "letter" ? "letter" : tab);
     Array.prototype.forEach.call(document.querySelectorAll(".st-tab"), function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
     var form = $("stForm"), scroll = form.scrollTop; form.textContent = "";
-    form.appendChild(tab === "profile" ? profileForm() : tab === "letterhead" ? letterheadForm() : invoiceForm());
+    if (tab === "loads") {
+      var lbox = el("div");
+      form.appendChild(lbox);
+      loadLoads().then(function () { window.PWLoads.mount(lbox, { onChange:regenLoads }); })["catch"](function (e) { status(e.message || String(e), true); });
+    } else form.appendChild(tab === "profile" ? profileForm() : tab === "letterhead" ? letterheadForm() : invoiceForm());
     form.scrollTop = scroll;
-    $("stDownload").textContent = tab === "invoice" ? "Download " + { invoice:"invoice", quotation:"quotation", proforma:"proforma" }[inv.type] : "Download PDF";
+    $("stDownload").textContent = tab === "invoice" ? "Download " + { invoice:"invoice", quotation:"quotation", proforma:"proforma" }[inv.type] : tab === "loads" ? "Download packet" : "Download PDF";
     loadLibs().then(generate)["catch"](function (e) { status(e.message || String(e), true); });
   }
 

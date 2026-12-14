@@ -653,6 +653,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <p class="sub">The documents a small business sends out every day, with your logo, GSTIN, signature and stamp already on them.</p>
       <div class="jobs">
         <button class="job" type="button" data-intent="create-invoice"><b>GST invoices and quotations</b><span>Tax invoices, quotations and proformas with CGST and SGST or IGST worked out from the place of supply, numbered in order. Add a verification QR so customers can check an invoice is genuine.</span><em>Create an invoice</em></button>
+        <button class="job" type="button" data-intent="create-loads"><b>One PDF for every load</b><span>Keep each load's invoice, e-way bill, both weighbridge slips, LR, lorry photos, debit note and insurance together. A checklist shows what's still missing, and one tap gives you the whole set as a single PDF.</span><em>Start a load</em></button>
         <button class="job" type="button" data-intent="create-letterhead"><b>Letters on your letterhead</b><span>Your company details, logo and colour on every letter, with signatures for up to four directors and your company stamp.</span><em>Set up your letterhead</em></button>
         <button class="job" type="button" data-intent="sign"><b>Sign, stamp and fill PDFs</b><span>Sign agreements, put your stamp on documents, fill in forms and fix text in a PDF you received, without printing or scanning.</span><em>Open a PDF</em></button>
         <button class="job" type="button" data-intent="create-invoice"><b>Your team, with a full record</b><span>Sign in to keep invoices and company details online for your team, with roles for owner, admin, staff and viewer, and a history of who did what that can't be changed.</span><em>Sign in from the invoice page</em></button>
@@ -731,7 +732,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <div class="wrap">
       <div class="cols">
         <div><button class="brand" type="button" data-home><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l7 7v17a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="var(--ink)"/><path d="M19 3v5a2 2 0 0 0 2 2h5" fill="var(--hl)"/><path d="M10.5 21.5l3.4-.8 7.7-7.7a1.6 1.6 0 0 0-2.3-2.3l-7.7 7.7z" fill="var(--hl)"/><path d="M10 25h12" stroke="var(--hl)" stroke-width="1.8" stroke-linecap="round"/></svg>PDF Workbench</button><p style="margin:12px 0 0;max-width:28em">A private PDF editor that runs in your browser.</p></div>
-        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="create-invoice">Invoice &amp; quotation</button><button class="linkbtn" type="button" data-intent="tool-scan">Scan to PDF</button><button class="linkbtn" type="button" data-intent="tool-compress">Compress PDF</button><button class="linkbtn" type="button" data-intent="tool-word-to-pdf">Word to PDF</button><button class="linkbtn" type="button" data-intent="tool-pdf-to-word">PDF to Word</button><button class="linkbtn" type="button" data-intent="create-letterhead">Letterhead</button><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
+        <div><h4>Tools</h4><button class="linkbtn" type="button" data-intent="create-invoice">Invoice &amp; quotation</button><button class="linkbtn" type="button" data-intent="create-loads">Load papers</button><button class="linkbtn" type="button" data-intent="tool-scan">Scan to PDF</button><button class="linkbtn" type="button" data-intent="tool-compress">Compress PDF</button><button class="linkbtn" type="button" data-intent="tool-word-to-pdf">Word to PDF</button><button class="linkbtn" type="button" data-intent="tool-pdf-to-word">PDF to Word</button><button class="linkbtn" type="button" data-intent="create-letterhead">Letterhead</button><button class="linkbtn" type="button" data-intent="edit">Edit PDF</button><button class="linkbtn" type="button" data-intent="sign">Sign PDF</button><button class="linkbtn" type="button" data-intent="pics">JPG to PDF</button><button class="linkbtn" type="button" data-intent="merge">Merge PDFs</button></div>
         <div><h4>Help</h4><a href="#how">How it works</a><a href="#faq">Questions</a><a href="https://github.com/clinicvideo26/pdf-workbench/issues" rel="noopener">Report a problem</a></div>
         <div><h4>Legal</h4><a href="about.html">About</a><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
       </div>
@@ -3504,6 +3505,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     "/create":          { view:"studio",  tab:null,          title:"Create invoices and letterheads",        desc:"Create GST invoices, quotations, letterheads and letters with your logo, signature and stamp. Free, in your browser." },
     "/invoice":         { view:"studio",  tab:"invoice",     title:"Free GST invoice and quotation maker",   desc:"Make GST invoices, quotations and proforma invoices with CGST, SGST or IGST, UPI QR, signature and stamp. Free, no sign-up." },
     "/letterhead":      { view:"studio",  tab:"letterhead",  title:"Free letterhead maker",                  desc:"Make a company letterhead from ready designs or upload your own. Add it to letters and PDFs. Free, in your browser." },
+    "/loads":           { view:"studio",  tab:"loads",       title:"Load papers: one PDF per load",          desc:"Keep each load's invoice, e-way bill, weighbridge slips, LR, lorry photos, debit note and insurance together and download them as one PDF. Nothing is uploaded." },
     "/letter":          { view:"studio",  tab:"letter",      title:"Write a letter on your letterhead",      desc:"Type a letter and get a signed, stamped PDF on your company letterhead. Free, in your browser." },
     "/company-profile": { view:"studio",  tab:"profile",     title:"Company profile",                        desc:"Your company details, logo, signature and stamp for invoices and letterheads, saved only in your browser." }
   };
@@ -3516,7 +3518,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   }
   function pathFor(view, key) {
     if (view === "tool") return "/" + key;
-    if (view === "studio") return { invoice:"/invoice", letterhead:"/letterhead", letter:"/letter", profile:"/company-profile" }[key] || "/create";
+    if (view === "studio") return { invoice:"/invoice", letterhead:"/letterhead", letter:"/letter", loads:"/loads", profile:"/company-profile" }[key] || "/create";
     if (view === "editor") return "/edit";
     return "/";
   }
@@ -3539,7 +3541,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261214-1100";
+  var BUILD = "20261214-1500";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
