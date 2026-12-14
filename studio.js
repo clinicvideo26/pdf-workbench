@@ -1080,19 +1080,31 @@
       return loadLibs().then(buildInvoice);
     }).then(function (bytes) { lastBytes = bytes; return renderPreview(bytes, $("stPages"), previewWidth()); });
   }
-  function redownload(row) {
+  // the PDF of a document saved online, rebuilt from its record (as it was issued)
+  function invoiceBytes(row) {
     var C = cloud(), keep = inv, keepP = profile, pid = row.data && row.data.profileId;
     if (pid && cloudProfiles && cloudProfiles[pid] && pid !== profiles.active) profile = Object.assign({}, DEFAULT_PROFILE, cloudProfiles[pid]);
     inv = Object.assign({}, row.data, { number:row.number, verifyUrl:row.verifyId ? C.verifyUrl(row.verifyId) : null, issued:true, cancelled:row.status === "cancelled" });
+    return loadLibs().then(buildInvoice).then(function (bytes) { inv = keep; profile = keepP; return bytes; }, function (e) { inv = keep; profile = keepP; throw e; });
+  }
+  // a load packet started from a saved invoice: number, customer and date filled in, the invoice PDF already attached
+  function startLoad(row) {
+    var C = cloud();
+    status("Getting " + row.number + " ready…");
+    Promise.all([invoiceBytes(row), loadLoads()]).then(function (r) {
+      return window.PWLoads.fromInvoice(row, r[0], "invoice-" + row.number.replace(/[^\w-]+/g, "-") + ".pdf");
+    }).then(function () { open("loads"); C.toast("Load started for " + row.number + ", with the invoice attached."); }, function (e) { C.toast("Could not start the load: " + (e.message || e), true); });
+  }
+  function redownload(row) {
+    var C = cloud();
     var name = (DOC_TYPES[row.type] ? DOC_TYPES[row.type].title.toLowerCase().replace(/ /g, "-") : "document") + "-" + row.number.replace(/[^\w-]+/g, "-") + (row.status === "cancelled" ? "-cancelled" : "") + ".pdf";
-    loadLibs().then(buildInvoice).then(function (bytes) {
-      inv = keep; profile = keepP;
+    invoiceBytes(row).then(function (bytes) {
       var url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
       var a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
       C.log("doc.download", { number:row.number });
       C.toast("Downloaded " + name);
-    }, function (e) { inv = keep; profile = keepP; C.toast("Could not build that document: " + (e.message || e), true); });
+    }, function (e) { C.toast("Could not build that document: " + (e.message || e), true); });
   }
   function convertToInvoice(row) {
     var d = row.data || {};
@@ -1108,7 +1120,7 @@
     var body = el("div"); box.appendChild(body);
     if (!C) { body.appendChild(el("p", { "class":"st-hint", text:"Sign in to see this." })); return box; }
     if (which === "team") C.renderTeam(body);
-    else C.renderDocs(body, { redownload:redownload, convert:convertToInvoice });
+    else C.renderDocs(body, { redownload:redownload, convert:convertToInvoice, startLoad:startLoad });
     return box;
   }
 
@@ -1856,7 +1868,13 @@
     if (tab === "loads") {
       var lbox = el("div");
       form.appendChild(lbox);
-      loadLoads().then(function () { window.PWLoads.mount(lbox, { onChange:regenLoads }); })["catch"](function (e) { status(e.message || String(e), true); });
+      loadLoads().then(function () {
+        var C = cloud();
+        window.PWLoads.mount(lbox, { onChange:regenLoads, invoices:C ? {
+          list:function () { return C.listDocs().then(function (r) { return r.rows.filter(function (x) { return x.type === "invoice" && x.status !== "cancelled"; }); }); },
+          file:invoiceBytes
+        } : null });
+      })["catch"](function (e) { status(e.message || String(e), true); });
     } else form.appendChild(tab === "profile" ? profileForm() : tab === "letterhead" ? letterheadForm() : invoiceForm());
     form.scrollTop = scroll;
     $("stDownload").textContent = tab === "invoice" ? "Download " + { invoice:"invoice", quotation:"quotation", proforma:"proforma" }[inv.type] : tab === "loads" ? "Download packet" : "Download PDF";

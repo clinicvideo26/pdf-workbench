@@ -97,7 +97,7 @@
   function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
 
   // ---------- state ----------
-  var host = null, onChange = function () {}, cur = null, curFiles = [], filter = "";
+  var host = null, onChange = function () {}, cur = null, curFiles = [], filter = "", invHook = null;
 
   function progress(L, files) {
     var have = {}, done = 0, missing = [];
@@ -110,7 +110,7 @@
 
   // ---------- views ----------
   function mount(into, hooks) {
-    host = into; onChange = (hooks && hooks.onChange) || onChange;
+    host = into; onChange = (hooks && hooks.onChange) || onChange; invHook = (hooks && hooks.invoices) || null;
     if (cur) showLoad(cur.id); else showList();
   }
 
@@ -120,10 +120,12 @@
     host.appendChild(el("h2", { text:"Load papers" }));
     host.appendChild(el("p", { "class":"lede", text:"Keep every load's invoice, e-way bill, weighbridge slips, LR, lorry photos, debit note and insurance together, then download them as one PDF. Papers wait in this browser on this computer until the load is complete; nothing is uploaded. Clearing the browser's data removes them, so download each packet when it's done." }));
     var search = el("input", { type:"search", placeholder:"Search load, customer, invoice or lorry number", value:filter, "aria-label":"Search loads" });
-    host.appendChild(el("div", { style:"display:flex;gap:8px;margin:0 0 12px" }, [
-      el("button", { "class":"st-btn primary", type:"button", text:"+ New load", onclick:newLoad }),
-      el("label", { "class":"st-f", style:"flex:1" }, [search])
+    host.appendChild(el("div", { style:"display:flex;gap:8px;margin:0 0 8px;flex-wrap:wrap" }, [
+      invHook ? el("button", { "class":"st-btn primary", type:"button", text:"Start from an invoice", onclick:function () { pickInvoice(null); } }) : null,
+      el("button", { "class":invHook ? "st-btn" : "st-btn primary", type:"button", text:"+ New load", onclick:newLoad })
     ]));
+    if (!invHook) host.appendChild(el("p", { "class":"st-hint", style:"margin:0 0 10px", text:"Sign in on the Invoice page to start a load straight from one of your saved invoices, with its number, customer and PDF filled in for you." }));
+    host.appendChild(el("label", { "class":"st-f", style:"margin:0 0 12px" }, [search]));
     var list = el("div", { style:"display:flex;flex-direction:column;gap:8px" });
     host.appendChild(list);
     function draw(loads, counts) {
@@ -157,6 +159,63 @@
     }
     refresh();
     onChange();
+  }
+
+  // choose one of the company's saved invoices (newest first) for a new or the open load
+  function pickInvoice(L) {
+    var box = el("div", { "class":"st-item", style:"display:block;margin:0 0 12px" }, [el("p", { "class":"st-hint", style:"margin:0", text:"Loading your saved invoices…" })]);
+    var anchor = L ? host.querySelector("h3") : host.querySelector(".st-f");
+    host.insertBefore(box, anchor);
+    invHook.list().then(function (rows) {
+      return allLoads().then(function (loads) {
+        var used = {}; loads.forEach(function (x) { if (x.invoiceNo) used[x.invoiceNo] = x.loadNo || true; });
+        box.textContent = "";
+        box.appendChild(el("div", { style:"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" }, [
+          el("b", { text:"Pick the invoice for this load" }),
+          el("button", { "class":"st-btn small", type:"button", text:"Close", onclick:function () { box.remove(); } })
+        ]));
+        if (!rows.length) { box.appendChild(el("p", { "class":"st-hint", text:"No saved invoices yet. Download an invoice on the Invoice page first." })); return; }
+        rows.forEach(function (r) {
+          var taken = used[r.number] && (!L || L.invoiceNo !== r.number);
+          box.appendChild(el("button", { type:"button", "class":"st-btn", style:"display:flex;width:100%;justify-content:space-between;margin-top:6px;text-align:left",
+            onclick:function () {
+              box.textContent = ""; box.appendChild(el("p", { "class":"st-hint", style:"margin:0", text:"Attaching " + r.number + "…" }));
+              invHook.file(r).then(function (bytes) { return fromInvoice(r, bytes, "invoice-" + r.number.replace(/[^\w-]+/g, "-") + ".pdf", L); })
+                ["catch"](function (e) { box.textContent = ""; box.appendChild(el("p", { "class":"st-hint", style:"color:var(--danger)", text:"Couldn't attach it: " + (e.message || e) })); });
+            } }, [
+            el("span", { text:r.number + (r.buyer ? " · " + r.buyer : "") }),
+            el("span", { "class":"st-hint", style:"margin:0;white-space:nowrap", text:taken ? "already in load " + used[r.number] : "₹" + Number(r.total || 0).toLocaleString("en-IN") + " · " + niceDate(r.date) })
+          ]));
+        });
+      });
+    })["catch"](function (e) { box.textContent = ""; box.appendChild(el("p", { "class":"st-hint", style:"color:var(--danger)", text:e.message || String(e) })); });
+  }
+
+  // a load for this invoice: the open one, or the load that already has this
+  // invoice number, or a new one. The invoice PDF goes in the Invoice slot.
+  function fromInvoice(row, bytes, name, into) {
+    return allLoads().then(function (loads) {
+      var L = into || loads.filter(function (x) { return x.invoiceNo === row.number; })[0];
+      if (!L) {
+        var max = 0;
+        loads.forEach(function (x) { var n = parseInt(String(x.loadNo || "").replace(/\D/g, ""), 10); if (n > max) max = n; });
+        L = { id:uid(), loadNo:String(max + 1), date:row.date || today(), customer:"", invoiceNo:"", vehicle:"", notes:"", na:{}, createdAt:Date.now() };
+      }
+      L.invoiceNo = row.number;
+      if (!L.customer) L.customer = row.buyer || "";
+      if (!L.na) L.na = {};
+      delete L.na.invoice;
+      var buf = bytes.buffer ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes;
+      return filesOf(L.id).then(function (old) {
+        return tx(["files", "loads"], "readwrite", function (t) {
+          var st = t.objectStore("files");
+          old.filter(function (f) { return f.kind === "invoice"; }).forEach(function (f) { st["delete"](f.id); });
+          st.put({ id:uid(), loadId:L.id, kind:"invoice", order:1, addedAt:Date.now(), data:buf, type:"application/pdf", name:name, size:buf.byteLength, fromInvoice:row.number });
+          L.updatedAt = Date.now();
+          t.objectStore("loads").put(L);
+        });
+      }).then(function () { cur = L; if (host) showLoad(L.id); return L; });
+    });
   }
 
   function newLoad() {
@@ -240,7 +299,8 @@
         el("b", { text:k.label, style:"font-size:14.5px" + (na ? ";text-decoration:line-through;color:var(--ink-soft)" : "") }),
         el("div", { "class":"st-hint", style:"margin:1px 0 0", text:na ? "Marked not needed for this load." : k.hint })
       ]),
-      na ? null : el("button", { "class":"st-btn small", type:"button", text:files.length && !k.many ? "Replace" : "Add", onclick:function () { picker.click(); } }),
+      !na && k.id === "invoice" && invHook ? el("button", { "class":"st-btn small", type:"button", text:"From saved", title:"Attach one of your saved invoices", onclick:function () { pickInvoice(L); } }) : null,
+      na ? null : el("button", { "class":"st-btn small", type:"button", text:files.length && !k.many ? "Replace" : k.id === "invoice" && invHook ? "Upload" : "Add", onclick:function () { picker.click(); } }),
       picker
     ]));
     files.forEach(function (f, i) {
@@ -444,7 +504,7 @@
   }
 
   window.PWLoads = {
-    mount:mount, build:build, fileName:fileName,
+    mount:mount, build:build, fileName:fileName, fromInvoice:fromInvoice,
     hasLoad:function () { return !!cur; },
     current:function () { return cur; }
   };

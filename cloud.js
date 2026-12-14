@@ -731,6 +731,7 @@
           var cancelled = row.status === "cancelled";
           var acts = el("div", { style:"display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end" });
           acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Download", onclick:function () { hooks.redownload(row); } }));
+          if (row.type === "invoice" && !cancelled && hooks.startLoad) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Start load", title:"Start a load packet with this invoice already attached", onclick:function () { hooks.startLoad(row); } }));
           if (row.type !== "invoice" && !cancelled && RANK[S.role] >= 2) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Make invoice", title:"Start a tax invoice with the same customer and items", onclick:function () { hooks.convert(row); } }));
           if (!cancelled && row.verifyCode) acts.appendChild(el("button", { "class":"st-btn small", type:"button", text:"Copy code", title:"Verification code to share with your customer", onclick:function () {
             var msg = "Verification code for " + row.number + ": " + row.verifyCode;
@@ -767,6 +768,6 @@
     signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount,
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
-    renderTeam:renderTeam, renderDocs:renderDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
+    renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
   };
 })();
