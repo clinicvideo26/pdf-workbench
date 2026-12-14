@@ -748,7 +748,8 @@
           list.appendChild(el("div", { "class":"pwc-item", style:"flex-wrap:wrap" }, [
             el("div", { "class":"grow" }, [
               el("div", { "class":"t" }, [row.number + "  ", el("span", { "class":"pwc-tag" + (cancelled ? " bad" : ""), text:cancelled ? "Cancelled" : TYPE[row.type] || row.type })]),
-              el("div", { "class":"s", text:(row.buyer || "No customer") + " · ₹" + Number(row.total || 0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 }) + " · " + row.date + " · by " + (row.createdByEmail || "") })
+              el("div", { "class":"s", text:(row.buyer || "No customer") + " · ₹" + Number(row.total || 0).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 }) + " · " + row.date + " · by " + (row.createdByEmail || "") }),
+              row.verifyCode && !cancelled ? el("div", { "class":"s" }, ["Verification code: ", el("b", { text:row.verifyCode, style:"letter-spacing:1px;user-select:all" })]) : null
             ]), acts
           ]));
         });

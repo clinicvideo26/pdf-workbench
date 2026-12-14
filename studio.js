@@ -1059,10 +1059,7 @@
         company:profile.name || C.state().company.name, gstin:profile.gstin || "" }
     }).then(function (r) {
       inv.number = r.number; inv.verifyUrl = r.verifyUrl; inv.autoNumber = false; inv.issued = true;
-      if (r.verifyCode) {
-        inv.verifyCode = r.verifyCode;
-        C.toast(r.number + " saved. Verification code: " + r.verifyCode + " - send it to your customer. It's also under Documents (Copy code).");
-      }
+      if (r.verifyCode) { inv.verifyCode = r.verifyCode; showCode(r.number, r.verifyCode); }
       lastName = (DOC_TYPES[inv.type].title.toLowerCase().replace(/ /g, "-")) + "-" + inv.number.replace(/[^\w-]+/g, "-") + ".pdf";
       return loadLibs().then(buildInvoice);
     }).then(function (bytes) { lastBytes = bytes; return renderPreview(bytes, $("stPages"), previewWidth()); });
@@ -1636,6 +1633,32 @@
     row(c.intra ? "CGST + SGST" : "IGST", "₹ " + money(c.taxTotal));
     if (Math.abs(c.round) >= 0.005) row("Round off", "₹ " + money(c.round));
     row("Total", "₹ " + money(c.total), "grand");
+  }
+
+  // The verification code stays on screen until closed: the customer needs it
+  // to open the QR, and a message that fades away is too easy to miss.
+  function showCode(number, code) {
+    var old = document.getElementById("stCodeScrim"); if (old) old.remove();
+    var msg = "Verification code for invoice " + number + ": " + code + "\nScan the QR on the invoice and enter this code to check it is genuine.";
+    var copyBtn = el("button", { "class":"st-btn", type:"button", text:"Copy code" });
+    copyBtn.addEventListener("click", function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()).then(function () { copyBtn.textContent = "Copied"; }, function () { window.prompt("Verification code", code); });
+    });
+    var scrim = el("div", { "class":"scrim", id:"stCodeScrim" }, [
+      el("div", { "class":"modal", role:"dialog", "aria-modal":"true", "aria-labelledby":"stCodeTitle" }, [
+        el("h2", { id:"stCodeTitle", text:number + " saved" }),
+        el("p", { text:"Send this verification code to your customer. They need it to open the QR on the invoice. You can find it again any time under Saved documents." }),
+        el("div", { text:code, style:"font:700 30px/1.2 var(--font-display);letter-spacing:4px;text-align:center;padding:14px;border:1.5px dashed var(--line);border-radius:10px;margin:4px 0 6px;user-select:all" }),
+        el("div", { "class":"modal-ops" }, [
+          el("a", { "class":"st-btn", href:"https://wa.me/?text=" + encodeURIComponent(msg), target:"_blank", rel:"noopener", text:"Send on WhatsApp", style:"text-decoration:none" }),
+          copyBtn,
+          el("button", { "class":"st-btn primary", type:"button", text:"Done", onclick:function () { scrim.remove(); } })
+        ])
+      ])
+    ]);
+    scrim.addEventListener("click", function (e) { if (e.target === scrim) scrim.remove(); });
+    document.addEventListener("keydown", function esc(e) { if (e.key === "Escape") { scrim.remove(); document.removeEventListener("keydown", esc); } });
+    document.body.appendChild(scrim);
   }
 
   function shell() {
