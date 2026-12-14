@@ -426,6 +426,11 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .home-acct .av{width:26px;height:26px;border-radius:50%;background:var(--accent-wash);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px;flex:none}
 .home-acct .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:560px){.home-acct .nm{display:none}.home-acct{padding:5px}}
+.home-acct-menu{position:absolute;z-index:60;width:300px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.25);padding:6px}
+.home-acct-menu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:10px 12px;color:var(--ink);font:500 14.5px var(--font-ui);cursor:pointer}
+.home-acct-menu button:hover,.home-acct-menu button:focus-visible{background:var(--accent-wash)}
+.home-acct-menu button b{display:block;font-weight:600}
+.home-acct-menu button span{display:block;color:var(--ink-soft);font-size:13px;margin-top:2px;line-height:1.35}
 .brand{font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.01em}
 .brand .mark{width:30px;height:30px;flex:0 0 auto}
 #docname{font:400 14px var(--font-ui);color:var(--ink-soft);letter-spacing:0}
@@ -3548,7 +3553,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261214-1830";
+  var BUILD = "20261214-1900";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3616,13 +3621,48 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
   (function () {
     var b = $("homeAcct"); if (!b) return;
     paintHomeAcct();
-    b.addEventListener("click", function () {
+    // open the workspace on one of the account pages once the sign-in has loaded there
+    function openPanel(which) {
       showStudio("invoice");
       var tries = 0;
       (function wait() {
-        if (window.PWCloud && window.PWCloud.openMenu && window.PWCloud.openMenu()) return;
-        if (++tries < 40) setTimeout(wait, 250);
+        var C = window.PWCloud;
+        if (C && C.ready && C.ready() && window.PWStudio) { window.PWStudio.open(which); return; }
+        if (++tries < 60) setTimeout(wait, 250);
       })();
+    }
+    function signOutHere() {
+      var C = window.PWCloud;
+      (C ? Promise.resolve() : new Promise(function (ok, bad) {
+        var sc = document.createElement("script"); sc.src = "cloud.js?v=" + BUILD; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc);
+      })).then(function () { return window.PWCloud.init(); }).then(function () { return window.PWCloud.signOut(); }).then(function () {
+        try { localStorage.removeItem("pw.acctName"); localStorage.removeItem("pw.acctRole"); } catch (e) {}
+        paintHomeAcct();
+      }, function () { b.querySelector(".nm").textContent = "Sign-out failed, try again"; });
+    }
+    b.setAttribute("aria-haspopup", "menu");
+    b.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var old = $("homeAcctMenu"); if (old) { old.remove(); return; }
+      var role = ""; try { role = localStorage.getItem("pw.acctRole") || ""; } catch (e2) {}
+      var m = document.createElement("div"); m.id = "homeAcctMenu"; m.className = "home-acct-menu"; m.setAttribute("role", "menu");
+      var items = [
+        ["Saved documents", "Invoices and quotations you've issued: download again, verification codes, cancel, start a load", function () { openPanel("docs"); }],
+        ["Load papers", "One PDF of all the papers for each lorry load", function () { showStudio("loads"); }]
+      ];
+      if (role === "owner" || role === "admin") items.push(["Team & activity log", "Who can use this company, and who did what and when", function () { openPanel("team"); }]);
+      items.push(["Sign out", "", signOutHere]);
+      items.forEach(function (it) {
+        var x = document.createElement("button"); x.type = "button"; x.setAttribute("role", "menuitem");
+        x.innerHTML = "<b></b>" + (it[1] ? "<span></span>" : "");
+        x.querySelector("b").textContent = it[0]; if (it[1]) x.querySelector("span").textContent = it[1];
+        x.addEventListener("click", function () { m.remove(); it[2](); });
+        m.appendChild(x);
+      });
+      document.body.appendChild(m);
+      var r = b.getBoundingClientRect();
+      m.style.top = (r.bottom + 8 + window.scrollY) + "px"; m.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+      setTimeout(function () { document.addEventListener("click", function off(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("click", off); } }); }, 0);
     });
   })();
   function showLanding(push) {

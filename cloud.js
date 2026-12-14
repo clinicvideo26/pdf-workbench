@@ -564,8 +564,8 @@
   listeners.push(function () {
     if (!S.loaded) return;
     try {
-      if (S.user && S.company) localStorage.setItem("pw.acctName", shortName(S.company.name));
-      else localStorage.removeItem("pw.acctName");
+      if (S.user && S.company) { localStorage.setItem("pw.acctName", shortName(S.company.name)); localStorage.setItem("pw.acctRole", S.role || ""); }
+      else { localStorage.removeItem("pw.acctName"); localStorage.removeItem("pw.acctRole"); }
     } catch (e) {}
   });
   function mountAccount(slot, hooks) {
@@ -781,7 +781,7 @@
     init:init, prepare:prepare, configured:function () { return !!CONFIG; }, state:function () { return S; },
     on:function (f) { listeners.push(f); }, active:function () { return !!(S.user && S.cid); },
     can:function (r) { return !!S.role && RANK[S.role] >= RANK[r]; },
-    signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName,
+    signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, ready:function () { return !!(S.loaded && S.user && S.company); },
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
     renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
