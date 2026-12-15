@@ -118,7 +118,7 @@ service cloud.firestore {
           && request.resource.data.kv is string && request.resource.data.p is map && request.resource.data.r is map;
         allow update: if atLeast(cid, 'owner') && logged(cid)
           && request.resource.data.keys().hasOnly(['v', 'kv', 'p', 'r', 'by', 'at', 'done', 'lastAudit'])
-          && unchanged(['kv', 'r']);
+          && unchanged(['kv']);
         allow delete: if false;
       }
 

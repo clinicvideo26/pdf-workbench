@@ -218,6 +218,18 @@
       });
     }).then(function () { emit(); });
   }
+  // owner: replace the recovery key. The old one stops working at once; the password is unchanged.
+  function newRecoveryKey(password) {
+    if (S.role !== "owner") return Promise.reject(new Error("Only the owner can make a new recovery key."));
+    var c = S.crypto, rk = makeRecovery();
+    return unwrapRaw(c.p, password).then(function (raw) {
+      return wrapRaw(raw, normRecovery(rk), RK_ITER).then(function (w) {
+        raw.fill(0);
+        var doc = Object.assign({}, c, { r:w }); delete doc.lastAudit; doc.at = c.at || FB.serverTimestamp();
+        return loggedWrite("company.recovery", null, [{ ref:FB.doc(db, "companies", S.cid, "settings", "crypto"), data:doc }]).then(function () { S.crypto = doc; return rk; });
+      });
+    });
+  }
   // rewrite everything saved before encryption was turned on (safe to run again; skips what's done)
   function migrate(step) {
     step = step || function () {};
@@ -1001,6 +1013,44 @@
     a.href = url; a.download = shortName(S.company.name).replace(/[^\w .-]+/g, "") + " recovery key.txt";
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
+  // the one-time "save your recovery key" screen, used when turning encryption on and when replacing the key
+  function showRecovery(box, rk, doneText, onDone, note) {
+    box.textContent = "";
+    box.appendChild(el("h2", { text:"Save your recovery key" }));
+    box.appendChild(el("p", { text:note || "This is the only way back in if the company password is forgotten. It is shown once." }));
+    box.appendChild(el("div", { "class":"pwc-rk", text:rk }));
+    var dl = el("button", { "class":"st-btn", type:"button", text:"Download it as a file", style:"width:100%;margin-bottom:8px" });
+    dl.addEventListener("click", function () { recoverySheet(rk); });
+    var ok = el("input", { type:"checkbox" });
+    var fin = el("button", { "class":"st-btn primary", type:"button", text:doneText, style:"width:100%", disabled:true });
+    ok.addEventListener("change", function () { fin.disabled = !ok.checked; });
+    fin.addEventListener("click", onDone);
+    box.appendChild(dl);
+    box.appendChild(el("label", { "class":"pwc-check" }, [ok, " I've printed or saved the recovery key somewhere safe"]));
+    box.appendChild(fin);
+  }
+  function openNewRecovery() {
+    return dialog(function (box, d) {
+      var m = msgEl();
+      box.appendChild(el("h2", { text:"Make a new recovery key" }));
+      box.appendChild(el("p", { text:"The old recovery key stops working as soon as the new one is made. Use this if the old key was shown to anyone, or lost. Your company password stays the same." }));
+      var f = pwField("Company password");
+      var go = el("button", { "class":"st-btn primary", type:"button", text:"Make a new recovery key", style:"width:100%" });
+      function submit() {
+        if (!f.value) { say(m, "Enter the company password.", "bad"); return; }
+        go.disabled = true; say(m, "Making the new key…");
+        newRecoveryKey(f.value).then(function (rk) {
+          showRecovery(box, rk, "Done", function () { d.close(); toast("New recovery key saved. The old one no longer works."); },
+            "Your new recovery key. The old one no longer works. This one is shown once.");
+        }, function (e) { say(m, friendly(e), "bad"); go.disabled = false; });
+      }
+      go.addEventListener("click", submit);
+      f.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
+      box.appendChild(el("div", { "class":"pwc-stack" }, [f, go]));
+      box.appendChild(m);
+      setTimeout(function () { f.focus(); }, 50);
+    });
+  }
   function openEncrypt() {
     return dialog(function (box, d) {
       var m = msgEl();
@@ -1018,19 +1068,7 @@
         if (p1.value !== p2.value) { say(m, "The two passwords don't match.", "bad"); return; }
         go.disabled = true; say(m, "Setting up… this takes a few seconds.");
         enableEncryption(p1.value).then(function (rk) {
-          box.textContent = "";
-          box.appendChild(el("h2", { text:"Save your recovery key" }));
-          box.appendChild(el("p", { text:"This is the only way back in if the company password is forgotten. It is shown once." }));
-          box.appendChild(el("div", { "class":"pwc-rk", text:rk }));
-          var dl = el("button", { "class":"st-btn", type:"button", text:"Download it as a file", style:"width:100%;margin-bottom:8px" });
-          dl.addEventListener("click", function () { recoverySheet(rk); });
-          var ok = el("input", { type:"checkbox", id:"pwcRkOk" });
-          var fin = el("button", { "class":"st-btn primary", type:"button", text:"Done: encrypt my saved data", style:"width:100%", disabled:true });
-          ok.addEventListener("change", function () { fin.disabled = !ok.checked; });
-          fin.addEventListener("click", function () { d.close(); resumeMigrate(); });
-          box.appendChild(dl);
-          box.appendChild(el("label", { "class":"pwc-check" }, [ok, " I've printed or saved the recovery key somewhere safe"]));
-          box.appendChild(fin);
+          showRecovery(box, rk, "Done: encrypt my saved data", function () { d.close(); resumeMigrate(); });
         }, function (e) { say(m, friendly(e), "bad"); go.disabled = false; });
       });
       box.appendChild(el("div", { "class":"pwc-stack" }, [p1, p2, go]));
@@ -1179,6 +1217,7 @@
         if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Team & activity log", onclick:function () { m.remove(); hooks.open("team"); } }));
         if (S.role === "owner" && !S.enc) m.appendChild(el("button", { type:"button", text:"Turn on encryption", onclick:function () { m.remove(); openEncrypt(); } }));
         if (S.role === "owner" && S.enc && S.key) m.appendChild(el("button", { type:"button", text:"Change company password", onclick:function () { m.remove(); openChangePassword(false); } }));
+        if (S.role === "owner" && S.enc && S.key) m.appendChild(el("button", { type:"button", text:"Make a new recovery key", onclick:function () { m.remove(); openNewRecovery(); } }));
         if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Download a backup", onclick:function () {
           m.remove(); toast("Preparing the backup…");
           backup().then(function (r) { toast("Backup downloaded: " + r.name + " (" + r.invoices + " documents)."); }, function (e) { toast(friendly(e), true); });
@@ -1203,7 +1242,7 @@
     "signin":"signed in", "company.create":"created the company", "company.rename":"renamed the company", "company.domain":"changed the allowed email domain",
     "member.invite":"invited", "member.invite.revoke":"cancelled the invitation for", "member.join":"joined the company", "member.role":"changed the role of",
     "member.remove":"removed", "profile.update":"updated company details", "profile.create":"saved the company details online", "profile.list":"changed the list of business profiles", "profile.bank":"changed bank / UPI details",
-    "company.export":"downloaded a backup of all company data", "company.encrypt":"turned on encryption", "company.encrypt.migrate":"encrypted saved records", "company.encrypt.done":"finished encrypting saved data", "company.password":"changed the company password", "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
+    "company.export":"downloaded a backup of all company data", "company.encrypt":"turned on encryption", "company.encrypt.migrate":"encrypted saved records", "company.encrypt.done":"finished encrypting saved data", "company.password":"changed the company password", "company.recovery":"made a new recovery key", "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
   };
   function when(ts) {
     if (!ts || !ts.toDate) return "";
@@ -1377,6 +1416,6 @@
   // automated tests only: never set on the live site
   if (window.PW_TEST === "cloud") window.PWCloud._t = {
     use:function (fb, d) { FB = fb; db = d; }, enableEncryption:enableEncryption, migrate:migrate, unlockWith:unlockWith, loadCrypto:loadCrypto,
-    changePassword:changePassword, keyClear:keyClear, cancelDoc:cancelDoc, backup:backup, listAudit:listAudit, openEncrypt:openEncrypt, openUnlock:openUnlock
+    changePassword:changePassword, keyClear:keyClear, cancelDoc:cancelDoc, backup:backup, listAudit:listAudit, openEncrypt:openEncrypt, openUnlock:openUnlock, newRecoveryKey:newRecoveryKey
   };
 })();
