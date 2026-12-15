@@ -421,11 +421,18 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 .lnav .navlink{color:var(--ink-soft);text-decoration:none;font-weight:500;font-size:15px}
 .lnav .navlink:hover{color:var(--ink)}
 .home-acct{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:5px 12px 5px 6px;font:600 14px var(--font-ui);cursor:pointer;max-width:220px;flex-shrink:1;min-width:0}
-.home-acct[hidden]{display:none}
+.home-acct[hidden],.home-signin[hidden]{display:none}
+.home-signin{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:8px 16px;font:600 14.5px var(--font-ui);cursor:pointer;white-space:nowrap;flex-shrink:0}
+.home-signin:hover{border-color:var(--accent);color:var(--accent)}
+.home-signin:disabled{opacity:.6;cursor:wait}
 .home-acct:hover{border-color:var(--accent)}
 .home-acct .av{width:26px;height:26px;border-radius:50%;background:var(--accent-wash);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:12px;flex:none}
 .home-acct .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:560px){.home-acct .nm{display:none}.home-acct{padding:5px}}
+@media (max-width:560px){.home-acct .nm{display:none}.home-acct{padding:5px}
+  .lnav .wrap{gap:10px}.home-signin{padding:7px 12px;font-size:14px}
+  .lnav .brand{white-space:nowrap}}
+@media (max-width:420px){.lnav .wrap{gap:8px}.lnav .brand{font-size:16px;gap:6px}.lnav .brand .mark{width:22px;height:22px}
+  .lnav .btn-cta{padding:8px 12px;font-size:14px}.home-signin{padding:7px 10px;font-size:13.5px}}
 .home-acct-menu{position:absolute;z-index:60;width:300px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.25);padding:6px}
 .home-acct-menu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:10px 12px;color:var(--ink);font:500 14.5px var(--font-ui);cursor:pointer}
 .home-acct-menu button:hover,.home-acct-menu button:focus-visible{background:var(--accent-wash)}
@@ -600,6 +607,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
       <a href="#how" class="opt">How it works</a>
       <a href="#private" class="opt">Privacy</a>
       <a href="#faq" class="opt">Questions</a>
+      <button class="home-signin" type="button" id="homeSignIn" hidden>Sign in</button>
       <button class="home-acct" type="button" id="homeAcct" hidden title="Your company: saved documents, team and sign-out"><span class="av"></span><span class="nm"></span></button>
       <button class="btn-cta" type="button" data-upload>Open a PDF</button>
     </div>
@@ -3553,7 +3561,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261215-1130";
+  var BUILD = "20261215-1200";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3614,6 +3622,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     var b = $("homeAcct"); if (!b) return;
     var n = null; try { n = localStorage.getItem("pw.acctName"); } catch (e) {}
     b.hidden = !n;
+    var si = $("homeSignIn"); if (si) si.hidden = !!n;
     if (!n) return;
     b.querySelector(".nm").textContent = n;
     b.querySelector(".av").textContent = n.trim().split(/\s+/).map(function (w) { return w[0]; }).join("").slice(0, 2).toUpperCase();
@@ -3631,11 +3640,40 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         if (++tries < 60) setTimeout(wait, 250);
       })();
     }
-    function signOutHere() {
-      var C = window.PWCloud;
-      (C ? Promise.resolve() : new Promise(function (ok, bad) {
+    // the online-accounts code is fetched only when someone signs in or out from here
+    var cloudP = null;
+    function loadCloud() {
+      if (!cloudP) cloudP = (window.PWCloud ? Promise.resolve() : new Promise(function (ok, bad) {
         var sc = document.createElement("script"); sc.src = "cloud.js?v=" + BUILD; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc);
-      })).then(function () { return window.PWCloud.init(); }).then(function () { return window.PWCloud.signOut(); }).then(function () {
+      })).then(function () {
+        var C = window.PWCloud;
+        C.on(function (S) {
+          homeState = S;
+          paintHomeAcct();
+          // signed in but no company yet: offer the one-time set-up right here
+          if (S.loaded && S.user && !S.unverified && !S.company && !S.cid && homeWantsSetup) { homeWantsSetup = false; C.setup(); }
+        });
+        return C.init().then(function (ok) { if (!ok) throw new Error("off"); return C; });
+      });
+      cloudP["catch"](function () { cloudP = null; });
+      return cloudP;
+    }
+    var homeWantsSetup = false, homeState = null;
+    var si = $("homeSignIn");
+    if (si) si.addEventListener("click", function () {
+      si.disabled = true;
+      loadCloud().then(function (C) {
+        var S = homeState || {};
+        if (S.user && S.unverified) C.verify();            // account made, email not confirmed yet
+        else if (S.user && S.company) paintHomeAcct();     // already signed in on this browser
+        else if (S.user) C.setup();                        // signed in, company not set up yet
+        else { homeWantsSetup = true; C.signIn(); }
+      }, function () {
+        si.textContent = "Sign-in unavailable, try again";
+      }).then(function () { si.disabled = false; });
+    });
+    function signOutHere() {
+      loadCloud().then(function (C) { return C.signOut(); }).then(function () {
         try { localStorage.removeItem("pw.acctName"); localStorage.removeItem("pw.acctRole"); } catch (e) {}
         paintHomeAcct();
       }, function () { b.querySelector(".nm").textContent = "Sign-out failed, try again"; });

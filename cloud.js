@@ -1,10 +1,11 @@
 /* PDF Workbench — online accounts for the Create section.
-   Sign in (Google, Microsoft, or an emailed link), a private space per company, team roles,
+   Sign in (Google, Microsoft, or email and password), a private space per company, team roles,
    an activity log that cannot be edited, invoices saved online with running numbers, and a
    public verification record per invoice. Loaded on demand by studio.js; when it is not
    configured or the person stays signed out, the Create section keeps working offline as before. */
 (function () {
   "use strict";
+  if (window.PWCloud) return; // already loaded (the home page and the Create section share one copy)
 
   // Project settings live in firebase-config.js (window.PW_FIREBASE). null = online features stay hidden.
   var CONFIG = null, configLoad = null;
@@ -879,7 +880,7 @@
     init:init, prepare:prepare, configured:function () { return !!CONFIG; }, state:function () { return S; },
     on:function (f) { listeners.push(f); }, active:function () { return !!(S.user && S.cid); },
     can:function (r) { return !!S.role && RANK[S.role] >= RANK[r]; },
-    signIn:openSignIn, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, ready:function () { return !!(S.loaded && S.user && S.company); },
+    signIn:openSignIn, verify:openVerify, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, ready:function () { return !!(S.loaded && S.user && S.company); },
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
     renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
