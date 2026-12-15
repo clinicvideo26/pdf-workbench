@@ -413,6 +413,66 @@
 
   // ---------------- customers and products ----------------
   function keyOf(s) { return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || randId(8); }
+  // ---------------- backup: a full copy of the company's online data ----------------
+  function allDocs(name, order) {
+    var out = [];
+    function page(after) {
+      var q = [FB.collection(db, "companies", S.cid, name)];
+      if (order) q.push(FB.orderBy(order, "asc"));
+      if (after) q.push(FB.startAfter(after));
+      q.push(FB.limit(300));
+      return FB.getDocs(FB.query.apply(null, q)).then(function (r) {
+        r.docs.forEach(function (d) { out.push(Object.assign({ _id:d.id }, d.data())); });
+        return r.docs.length === 300 ? page(r.docs[r.docs.length - 1]) : out;
+      });
+    }
+    return page(null);
+  }
+  function plain(v) {
+    // Firestore timestamps → ISO text, so the file reads the same everywhere
+    if (v && typeof v.toDate === "function") return v.toDate().toISOString();
+    if (Array.isArray(v)) return v.map(plain);
+    if (v && typeof v === "object") { var o = {}; Object.keys(v).forEach(function (k) { o[k] = plain(v[k]); }); return o; }
+    return v;
+  }
+  function csv(rows, cols) {
+    function cell(x) { x = x == null ? "" : String(x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; }
+    return "\ufeff" + [cols.map(function (c) { return cell(c[0]); }).join(",")].concat(rows.map(function (r) {
+      return cols.map(function (c) { return cell(typeof c[1] === "function" ? c[1](r) : r[c[1]]); }).join(",");
+    })).join("\r\n");
+  }
+  function backup() {
+    if (RANK[S.role] < 3) return Promise.reject(new Error("Only the owner or an admin can download a backup."));
+    var jz = window.JSZip ? Promise.resolve() : loadScript("vendor/jszip.min.js");
+    return Promise.all([
+      jz, FB.getDoc(FB.doc(db, "companies", S.cid)), allDocs("members"), allDocs("settings"), allDocs("customers"),
+      allDocs("products"), allDocs("invoices", "createdAt"), allDocs("audit", "at")
+    ]).then(function (r) {
+      var data = plain({ exportedAt:new Date(), exportedBy:S.user.email, company:r[1].data(), members:r[2], settings:r[3],
+        customers:r[4], products:r[5], invoices:r[6], activityLog:r[7] });
+      var zip = new window.JSZip();
+      zip.file("README.txt", "Backup of " + S.company.name + " from PDF Workbench, " + new Date().toLocaleString("en-IN") + ".\r\n\r\n" +
+        "backup.json   everything: company and bank details, team, customers, products, every invoice with its items, and the activity log\r\n" +
+        "invoices.csv  one line per invoice or quotation, opens in Excel\r\n" +
+        "customers.csv saved customers, opens in Excel\r\n" +
+        "activity.csv  who did what and when\r\n\r\n" +
+        "This file contains bank details and customer data. Keep it somewhere safe and don't email it around.\r\n");
+      zip.file("backup.json", JSON.stringify(data, null, 2));
+      zip.file("invoices.csv", csv(data.invoices, [["Number","number"],["Type","type"],["Date","date"],["Customer","buyer"],["Customer GSTIN","buyerGstin"],
+        ["Taxable value","taxable"],["Tax","tax"],["Total","total"],["Status","status"],["Cancel reason","cancelReason"],["Issued at","createdAt"],["Verification code","verifyCode"]]));
+      zip.file("customers.csv", csv(data.customers, [["Name","name"],["GSTIN","gstin"],["Address","address"],["State","state"],["Phone","phone"],["Email","email"]]));
+      zip.file("activity.csv", csv(data.activityLog, [["When","at"],["Who","email"],["What","action"],["Details", function (a) { return a.detail ? JSON.stringify(a.detail) : ""; }],["Device","ua"]]));
+      return zip.generateAsync({ type:"blob", compression:"DEFLATE" }).then(function (blob) {
+        var name = shortName(S.company.name).replace(/[^\w .-]+/g, "") + " backup " + new Date().toISOString().slice(0, 10) + ".zip";
+        var url = URL.createObjectURL(blob), a = document.createElement("a");
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        log("company.export", { invoices:data.invoices.length, customers:data.customers.length });
+        return { name:name, invoices:data.invoices.length };
+      });
+    });
+  }
+
   function listCustomers() {
     return FB.getDocs(FB.query(FB.collection(db, "companies", S.cid, "customers"), FB.limit(500))).then(function (q) { return q.docs.map(function (d) { return d.data(); }); });
   }
@@ -696,6 +756,10 @@
       if (hooks.open) {
         m.appendChild(el("button", { type:"button", text:"Saved documents", onclick:function () { m.remove(); hooks.open("docs"); } }));
         if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Team & activity log", onclick:function () { m.remove(); hooks.open("team"); } }));
+        if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Download a backup", onclick:function () {
+          m.remove(); toast("Preparing the backup…");
+          backup().then(function (r) { toast("Backup downloaded: " + r.name + " (" + r.invoices + " documents)."); }, function (e) { toast(friendly(e), true); });
+        } }));
       }
       if (S.invites.length) m.appendChild(el("button", { type:"button", text:"Invitations (" + S.invites.length + ")", onclick:function () { m.remove(); openSetup(); } }));
       m.appendChild(el("button", { type:"button", text:"Start another company", onclick:function () { m.remove(); S.invites = S.invites || []; openSetup(); } }));
@@ -716,7 +780,7 @@
     "signin":"signed in", "company.create":"created the company", "company.rename":"renamed the company", "company.domain":"changed the allowed email domain",
     "member.invite":"invited", "member.invite.revoke":"cancelled the invitation for", "member.join":"joined the company", "member.role":"changed the role of",
     "member.remove":"removed", "profile.update":"updated company details", "profile.create":"saved the company details online", "profile.list":"changed the list of business profiles", "profile.bank":"changed bank / UPI details",
-    "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
+    "company.export":"downloaded a backup of all company data", "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
   };
   function when(ts) {
     if (!ts || !ts.toDate) return "";
@@ -741,6 +805,7 @@
     else if (a.action === "profile.create") extra = d.profile ? "for " + d.profile : "";
     else if (a.action === "profile.list") extra = d.added ? "(added " + d.added + ")" : d.removed ? "(removed " + d.removed + ")" : "";
     else if (a.action === "profile.update" && d.fields) extra = (d.profile ? "for " + d.profile + " " : "") + "(" + d.fields.join(", ") + ")";
+    else if (a.action === "company.export") extra = "(" + (d.invoices || 0) + " documents, " + (d.customers || 0) + " customers)";
     else if (a.action === "signin") extra = d.method ? "with " + d.method : "";
     return (a.email || "Someone") + " " + v + (extra ? " " + extra : "");
   }
@@ -880,7 +945,7 @@
     init:init, prepare:prepare, configured:function () { return !!CONFIG; }, state:function () { return S; },
     on:function (f) { listeners.push(f); }, active:function () { return !!(S.user && S.cid); },
     can:function (r) { return !!S.role && RANK[S.role] >= RANK[r]; },
-    signIn:openSignIn, verify:openVerify, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, ready:function () { return !!(S.loaded && S.user && S.company); },
+    signIn:openSignIn, verify:openVerify, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, backup:backup, ready:function () { return !!(S.loaded && S.user && S.company); },
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
     renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl

@@ -617,7 +617,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
     <div class="wrap">
       <div>
         <h1>Your company's paperwork, <span class="hl">done in&nbsp;minutes.</span></h1>
-        <p class="lead">GST invoices and quotations, letters on your own letterhead, and PDFs signed, stamped and filled in. All in your browser, so your documents stay on your computer.</p>
+        <p class="lead">GST invoices and quotations, letters on your own letterhead, and PDFs signed, stamped and filled in. PDFs, letters and load papers stay on your computer. Invoices are saved online only if you sign in, in your company's private space.</p>
         <div class="hero-acts">
           <button class="upload" type="button" data-intent="create-invoice">
             <svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Create a GST invoice
@@ -3561,7 +3561,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261215-1200";
+  var BUILD = "20261215-1230";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();
@@ -3688,7 +3688,19 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
         ["Saved documents", "Invoices and quotations you've issued: download again, verification codes, cancel, start a load", function () { openPanel("docs"); }],
         ["Load papers", "One PDF of all the papers for each lorry load", function () { showStudio("loads"); }]
       ];
-      if (role === "owner" || role === "admin") items.push(["Team & activity log", "Who can use this company, and who did what and when", function () { openPanel("team"); }]);
+      if (role === "owner" || role === "admin") {
+        items.push(["Team & activity log", "Who can use this company, and who did what and when", function () { openPanel("team"); }]);
+        items.push(["Download a backup", "A full copy of your invoices, customers and company details, to keep yourself", function () {
+          loadCloud().then(function (C) {
+            var tries = 0;
+            C.toast("Preparing the backup…");
+            (function wait() {
+              if (C.ready()) { C.backup().then(function (r) { C.toast("Backup downloaded: " + r.name + " (" + r.invoices + " documents)."); }, function (e) { C.toast(C.friendly(e), true); }); return; }
+              if (++tries < 60) setTimeout(wait, 250); else C.toast("Couldn't reach your company data. Check your connection.", true);
+            })();
+          });
+        }]);
+      }
       items.push(["Sign out", "", signOutHere]);
       items.forEach(function (it) {
         var x = document.createElement("button"); x.type = "button"; x.setAttribute("role", "menuitem");
