@@ -718,8 +718,8 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
           <p>Most online PDF tools upload your document to their servers. This one doesn't. The PDF is opened, edited and saved by your own browser, which matters for contracts, invoices and medical papers.</p>
         </div>
         <ul>
-          <li><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><div><b>Nothing to leak</b>We never receive your files, so there is nothing stored that could be lost or sold.</div></li>
-          <li><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 12-5M19 12a7 7 0 0 1-12 5"/><path d="M17 3v4h-4M7 21v-4h4"/></svg><div><b>Works offline</b>After the first visit, the editor keeps working without internet.</div></li>
+          <li><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><div><b>Your files stay with you</b>We never receive your PDFs, letters or load papers. If you sign in, only your invoice and company details are kept online, in your company's own private space.</div></li>
+          <li><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 12-5M19 12a7 7 0 0 1-12 5"/><path d="M17 3v4h-4M7 21v-4h4"/></svg><div><b>Works offline</b>After the first visit, the editor keeps working without internet. Saving invoices online needs a connection.</div></li>
           <li><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><div><b>Sign-in is optional</b>Editing PDFs needs no account and uses no tracking cookies. Sign in only if you want invoices and company details saved online for your team.</div></li>
         </ul>
       </div>
@@ -3553,7 +3553,7 @@ body.dragging,body.dragging *{user-select:none!important;cursor:grabbing!importa
 
   // Create section (letterheads, letters, invoices). Its code lives in studio.js and loads on first use.
   // release tag: added to scripts loaded on demand so a new release is fetched at once, not served from a cache
-  var BUILD = "20261214-1900";
+  var BUILD = "20261215-1130";
   var studioLoading = null;
   function showStudio(tab, push) {
     closeMenus();

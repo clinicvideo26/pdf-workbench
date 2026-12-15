@@ -71,6 +71,11 @@
     if (/network|unavailable|offline/i.test(c + m)) return "No connection to the server. Check your internet and try again.";
     if (/invalid-email/i.test(c)) return "That email address doesn't look right.";
     if (/quota|resource-exhausted/i.test(c + m)) return "The free daily limit was reached. Try again after 1:30 pm IST.";
+    if (/invalid-credential|wrong-password|user-not-found|invalid-login/i.test(c)) return "Email or password is wrong. Check both, or use \"Forgot password\".";
+    if (/email-already-in-use/i.test(c)) return "An account with this email already exists. Sign in instead, or use \"Forgot password\".";
+    if (/weak-password/i.test(c)) return "Use a longer password: at least 8 characters.";
+    if (/too-many-requests/i.test(c)) return "Too many tries. Wait a few minutes and try again, or reset your password.";
+    if (/operation-not-allowed/i.test(c)) return "Email and password sign-in isn't switched on yet. Use Google for now.";
     if (/account-exists-with-different-credential/i.test(c)) return "This email already signs in another way. Use the method you used before.";
     return m.replace(/^Firebase:\s*/, "");
   }
@@ -93,7 +98,7 @@
     return ready;
   }
   function start() {
-    return (window.FB ? Promise.resolve() : loadScript("vendor/firebase.js")).then(function () {
+    return (window.FB ? Promise.resolve() : loadScript("vendor/firebase.js?v=" + ((window.PW && window.PW.build) || ""))).then(function () {
       FB = window.FB;
       app = FB.initializeApp(CONFIG);
       auth = FB.getAuth(app);
@@ -106,11 +111,17 @@
         var first = true;
         FB.onAuthStateChanged(auth, function (u) {
           S.user = u || null;
-          (u ? afterSignIn() : Promise.resolve(reset())).then(function () { S.loaded = true; emit(); if (first) { first = false; ok(true); } });
+          S.unverified = !!(u && !u.emailVerified && isPassword(u));
+          (u && !S.unverified ? afterSignIn() : Promise.resolve(reset())).then(function () {
+            S.loaded = true; emit(); if (first) { first = false; ok(true); }
+            // the link in the verification email may have been clicked since this browser last checked
+            if (S.unverified) checkVerified()["catch"](function () {});
+          });
         });
       });
     })["catch"](function (e) { console.warn("Online accounts unavailable:", e); return false; });
   }
+  function isPassword(u) { return !!(u && u.providerData && u.providerData.some(function (p) { return p.providerId === "password"; })); }
   function reset() { S.memberships = []; S.invites = []; S.cid = null; S.company = null; S.role = null; }
 
   function afterSignIn() {
@@ -144,7 +155,7 @@
   function providerName() {
     var p = S.user && S.user.providerData && S.user.providerData[0];
     var id = p ? p.providerId : "";
-    return id === "google.com" ? "Google" : id === "microsoft.com" ? "Microsoft" : "Email link";
+    return id === "google.com" ? "Google" : id === "microsoft.com" ? "Microsoft" : id === "password" ? "Email and password" : "Email link";
   }
 
   // ---------------- signing in ----------------
@@ -155,6 +166,23 @@
   function signInMicrosoft() {
     var p = new FB.OAuthProvider("microsoft.com"); p.setCustomParameters({ prompt:"select_account" });
     return FB.signInWithPopup(auth, p);
+  }
+  var VERIFY_URL = function () { return { url:location.origin + "/invoice" }; };
+  function signUpPassword(email, pw) {
+    return FB.createUserWithEmailAndPassword(auth, String(email || "").trim().toLowerCase(), pw)
+      .then(function (c) { return FB.sendEmailVerification(c.user, VERIFY_URL())["catch"](function () {}).then(function () { return c.user; }); });
+  }
+  function signInPassword(email, pw) { return FB.signInWithEmailAndPassword(auth, String(email || "").trim().toLowerCase(), pw); }
+  function resetPassword(email) { return FB.sendPasswordResetEmail(auth, String(email || "").trim().toLowerCase(), VERIFY_URL()); }
+  function resendVerify() { return FB.sendEmailVerification(auth.currentUser, VERIFY_URL()); }
+  // after the person clicks the link in the verification email: refresh the account and load the company
+  function checkVerified() {
+    var u = auth.currentUser; if (!u) return Promise.resolve(false);
+    return FB.reload(u).then(function () { return u.getIdToken(true); }).then(function () {
+      if (!u.emailVerified) return false;
+      S.user = u; S.unverified = false;
+      return afterSignIn().then(function () { emit(); return true; });
+    });
   }
   function sendEmailLink(email) {
     email = String(email || "").trim().toLowerCase();
@@ -433,6 +461,10 @@
       ".pwc-or{display:flex;align-items:center;gap:10px;color:var(--ink-soft);font-size:12.5px;margin:6px 0 12px}",
       ".pwc-or::before,.pwc-or::after{content:'';flex:1;height:1px;background:var(--line)}",
       ".pwc-row{display:flex;gap:8px}",
+      ".pwc-stack{display:grid;gap:8px}.pwc-stack input[hidden]{display:none}",
+      ".pwc-links{display:flex;justify-content:space-between;gap:12px;margin-top:10px;flex-wrap:wrap}",
+      ".pwc-links .linkbtn,.pwc-dlg .linkbtn{background:none;border:0;padding:2px 0;color:var(--accent);font:500 13.5px var(--font-ui);cursor:pointer;text-decoration:underline;text-underline-offset:3px}",
+      ".pwc-links .linkbtn[hidden]{display:none}",
       ".pwc-row input,.pwc-dlg input,.pwc-dlg select{flex:1;min-width:0;font:400 15px var(--font-ui);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px}",
       ".pwc-dlg input:focus,.pwc-dlg select:focus{outline:2px solid var(--accent);border-color:var(--accent)}",
       ".pwc-dlg label{display:block;font-size:13px;font-weight:600;color:var(--ink-soft);margin:0 0 12px}",
@@ -500,20 +532,82 @@
       if (CONFIG && CONFIG.microsoft) box.appendChild(el("button", { "class":"pwc-prov", type:"button", html:MS_ICON + "Continue with Microsoft", onclick:function () {
         signInMicrosoft().then(function () { d.close(); })["catch"](bad);
       } }));
-      box.appendChild(el("div", { "class":"pwc-or", text:"or use any work email" }));
+      box.appendChild(el("div", { "class":"pwc-or", text:"or use your email and password" }));
+      var mode = "in";
       var em = el("input", { type:"email", placeholder:"you@company.com", autocomplete:"email", "aria-label":"Email address" });
-      var send = el("button", { "class":"st-btn primary", type:"button", text:"Email me a link" });
-      function go() {
-        send.disabled = true; msg.className = "pwc-msg"; msg.textContent = "Sending…";
-        sendEmailLink(em.value).then(function (e) {
-          msg.className = "pwc-msg ok"; msg.textContent = "Sign-in link sent to " + e + ". Open it on this device to finish.";
-        })["catch"](bad).then(function () { send.disabled = false; });
+      var pw = el("input", { type:"password", placeholder:"Password", autocomplete:"current-password", "aria-label":"Password" });
+      var pw2 = el("input", { type:"password", placeholder:"Type the password again", autocomplete:"new-password", "aria-label":"Repeat password", hidden:true });
+      var go = el("button", { "class":"st-btn primary", type:"button", text:"Sign in", style:"width:100%" });
+      var forgot = el("button", { "class":"linkbtn", type:"button", text:"Forgot password?" });
+      var swap = el("button", { "class":"linkbtn", type:"button", text:"New here? Create an account" });
+      function setMode(m) {
+        mode = m; msg.className = "pwc-msg"; msg.textContent = "";
+        pw2.hidden = m !== "up";
+        pw.setAttribute("autocomplete", m === "up" ? "new-password" : "current-password");
+        pw.placeholder = m === "up" ? "Choose a password (8 or more characters)" : "Password";
+        go.textContent = m === "up" ? "Create account" : "Sign in";
+        swap.textContent = m === "up" ? "Have an account? Sign in" : "New here? Create an account";
+        forgot.hidden = m === "up";
       }
-      send.addEventListener("click", go);
-      em.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
-      box.appendChild(el("div", { "class":"pwc-row" }, [em, send]));
+      function submit() {
+        var e = em.value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { bad({ code:"invalid-email" }); return; }
+        if (mode === "up") {
+          if (pw.value.length < 8) { bad({ code:"weak-password" }); return; }
+          if (pw.value !== pw2.value) { msg.className = "pwc-msg bad"; msg.textContent = "The two passwords don't match."; return; }
+        } else if (!pw.value) { msg.className = "pwc-msg bad"; msg.textContent = "Enter your password."; return; }
+        go.disabled = true; msg.className = "pwc-msg"; msg.textContent = mode === "up" ? "Creating your account…" : "Signing in…";
+        (mode === "up" ? signUpPassword(e, pw.value) : signInPassword(e, pw.value)).then(function () {
+          d.close();
+          if (S.unverified || (auth.currentUser && !auth.currentUser.emailVerified)) openVerify();
+        })["catch"](bad).then(function () { go.disabled = false; });
+      }
+      go.addEventListener("click", submit);
+      [em, pw, pw2].forEach(function (i) { i.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); }); });
+      swap.addEventListener("click", function () { setMode(mode === "up" ? "in" : "up"); });
+      forgot.addEventListener("click", function () {
+        var e = em.value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { msg.className = "pwc-msg bad"; msg.textContent = "Type your email above first, then press Forgot password."; em.focus(); return; }
+        forgot.disabled = true;
+        resetPassword(e).then(function () { msg.className = "pwc-msg ok"; msg.textContent = "If an account exists for " + e + ", a reset link is on its way. Check spam too."; })
+          ["catch"](bad).then(function () { forgot.disabled = false; });
+      });
+      box.appendChild(el("div", { "class":"pwc-stack" }, [em, pw, pw2, go]));
+      box.appendChild(el("div", { "class":"pwc-links" }, [forgot, swap]));
       box.appendChild(msg);
-      box.appendChild(el("p", { "class":"pwc-fine", html:"We never see your password — Google, Microsoft or your email provider confirm who you are. Company data is stored in Mumbai, India. <a href=\"/privacy.html\" target=\"_blank\" rel=\"noopener\">Privacy</a>" }));
+      box.appendChild(el("p", { "class":"pwc-fine", html:"Passwords are handled by Google's Firebase sign-in service and stored only in scrambled form; we can't see them. Company data is stored in Mumbai, India. <a href=\"/privacy.html\" target=\"_blank\" rel=\"noopener\">Privacy</a>" }));
+    });
+  }
+
+  // ---------------- UI: confirm the email of a new password account ----------------
+  function openVerify() {
+    if ($("pwcVerify")) return;
+    return dialog(function (box, d) {
+      d.id = "pwcVerify";
+      var msg = el("p", { "class":"pwc-msg" });
+      var email = (auth.currentUser && auth.currentUser.email) || "";
+      box.appendChild(el("h2", { text:"Confirm your email" }));
+      box.appendChild(el("p", { text:"We sent a link to " + email + ". Open that email (check spam too), click the link, then come back here and press the button below." }));
+      var done = el("button", { "class":"st-btn primary", type:"button", text:"I've clicked the link", style:"width:100%" });
+      done.addEventListener("click", function () {
+        done.disabled = true; msg.className = "pwc-msg"; msg.textContent = "Checking…";
+        checkVerified().then(function (ok) {
+          if (ok) { d.close(); toast("Email confirmed. You're signed in."); return; }
+          msg.className = "pwc-msg bad"; msg.textContent = "Not confirmed yet. Click the link in the email first, then press this again.";
+        })["catch"](function (e) { msg.className = "pwc-msg bad"; msg.textContent = friendly(e); }).then(function () { done.disabled = false; });
+      });
+      var again = el("button", { "class":"linkbtn", type:"button", text:"Send the email again" });
+      again.addEventListener("click", function () {
+        again.disabled = true;
+        resendVerify().then(function () { msg.className = "pwc-msg ok"; msg.textContent = "Sent again to " + email + "."; })
+          ["catch"](function (e) { msg.className = "pwc-msg bad"; msg.textContent = friendly(e); })
+          .then(function () { setTimeout(function () { again.disabled = false; }, 30000); });
+      });
+      var out = el("button", { "class":"linkbtn", type:"button", text:"Use a different email" });
+      out.addEventListener("click", function () { d.close(); signOut().then(function () { openSignIn(); }); });
+      box.appendChild(done);
+      box.appendChild(el("div", { "class":"pwc-links" }, [again, out]));
+      box.appendChild(msg);
     });
   }
 
@@ -579,6 +673,10 @@
         slot.appendChild(el("button", { "class":"pwc-acct out", type:"button", html:'<span class="nm">Sign in</span>', title:"Save invoices online and share with your team", onclick:function () { openSignIn(); } }));
         return;
       }
+      if (S.unverified) {
+        slot.appendChild(el("button", { "class":"pwc-acct out", type:"button", html:'<span class="nm">Confirm your email</span>', title:"Open the link we emailed you, then confirm here", onclick:function () { openVerify(); } }));
+        return;
+      }
       var label = S.company ? shortName(S.company.name) : "Set up company";
       var av = el("span", { "class":"av" });
       if (S.user.photoURL) av.appendChild(el("img", { src:S.user.photoURL, alt:"", referrerpolicy:"no-referrer" })); else av.textContent = initials(S.user.displayName || S.user.email);
@@ -609,7 +707,7 @@
     paint();
     // after signing in with no company yet, offer set-up straight away
     var offered = false;
-    listeners.push(function () { if (S.user && !S.company && S.loaded && !offered) { offered = true; openSetup(hooks.prefill && hooks.prefill()); } });
+    listeners.push(function () { if (S.user && !S.unverified && !S.company && S.loaded && !offered) { offered = true; openSetup(hooks.prefill && hooks.prefill()); } });
   }
 
   // ---------------- UI: team & activity ----------------
