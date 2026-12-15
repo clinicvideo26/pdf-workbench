@@ -1001,7 +1001,8 @@
     return cloudStart;
   }
   function onCloud(S) {
-    var cid = S.user && S.cid ? S.cid : null;
+    // a locked company (encryption on, password not entered here yet) is a different state: unlocking reloads its data
+    var cid = S.user && S.cid ? S.cid + (S.locked ? "#locked" : "") : null;
     if (cid === cloudCid) return;
     cloudCid = cid;
     if (!cid) {      // signed out: back to what this browser has saved

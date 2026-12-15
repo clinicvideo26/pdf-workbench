@@ -64,8 +64,229 @@
     }).then(function (ct) { return { salt:b64(salt), iv:b64(iv), ct:b64(new Uint8Array(ct)) }; });
   }
 
+  // ---------------- company encryption (optional; the owner turns it on) ----------------
+  // One random company key: 32 bytes for AES-GCM (the data) and 32 for HMAC (record names, so
+  // a customer's name isn't visible in the database either). Online it is only ever stored
+  // locked twice: once with the company password, once with the printed recovery key. Each
+  // computer unlocks once and keeps the key in this browser as non-extractable keys.
+  var PW_ITER = 600000, RK_ITER = 150000, RK_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var INV_SECRET = ["buyer", "buyerGstin", "total", "taxable", "tax", "data", "verifyCode", "cancelReason"];
+  function unb64(t) { var b = atob(t), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function aad() { return new TextEncoder().encode("pw1|" + S.cid); }
+  function kek(secret, salt, it) {
+    return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]).then(function (base) {
+      return crypto.subtle.deriveKey({ name:"PBKDF2", salt:salt, iterations:it, hash:"SHA-256" }, base, { name:"AES-GCM", length:256 }, false, ["encrypt", "decrypt"]);
+    });
+  }
+  function normRecovery(t) { return String(t || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+  function makeRecovery() {
+    var a = new Uint8Array(24), t = ""; crypto.getRandomValues(a);
+    for (var i = 0; i < 24; i++) t += RK_ABC[a[i] % 32];
+    return t.match(/.{4}/g).join("-");
+  }
+  function wrapRaw(raw, secret, it) {
+    var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    return kek(secret, salt, it).then(function (k) { return crypto.subtle.encrypt({ name:"AES-GCM", iv:iv, additionalData:aad() }, k, raw); })
+      .then(function (ct) { return { salt:b64(salt), iv:b64(iv), ct:b64(new Uint8Array(ct)), it:it }; });
+  }
+  function unwrapRaw(w, secret) {
+    return kek(secret, unb64(w.salt), w.it).then(function (k) { return crypto.subtle.decrypt({ name:"AES-GCM", iv:unb64(w.iv), additionalData:aad() }, k, unb64(w.ct)); })
+      .then(function (raw) { return new Uint8Array(raw); }, function () { var e = new Error("wrong"); e.code = "pw/wrong-secret"; throw e; });
+  }
+  function importKeys(raw, kv) {
+    return Promise.all([
+      crypto.subtle.importKey("raw", raw.slice(0, 32), { name:"AES-GCM" }, false, ["encrypt", "decrypt"]),
+      crypto.subtle.importKey("raw", raw.slice(32, 64), { name:"HMAC", hash:"SHA-256" }, false, ["sign"])
+    ]).then(function (k) { return { aes:k[0], mac:k[1], kv:kv }; });
+  }
+  // this computer's copy of the unlocked keys (IndexedDB keeps CryptoKey objects without exposing them)
+  function keyDb() {
+    return new Promise(function (ok, bad) {
+      var r = indexedDB.open("pw-keys", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("k"); };
+      r.onsuccess = function () { ok(r.result); }; r.onerror = function () { bad(r.error); };
+    });
+  }
+  function keyOp(mode, fn) {
+    return keyDb().then(function (d) {
+      return new Promise(function (ok, bad) {
+        var t = d.transaction("k", mode), st = t.objectStore("k"), req = fn(st), out;
+        if (req) req.onsuccess = function () { out = req.result; };
+        t.oncomplete = function () { d.close(); ok(out); }; t.onerror = function () { d.close(); bad(t.error); };
+      });
+    })["catch"](function () { return null; });
+  }
+  function keyGet(cid) { return keyOp("readonly", function (st) { return st.get(cid); }); }
+  function keyPut(cid, k) { return keyOp("readwrite", function (st) { return st.put(k, cid); }); }
+  function keyClear() { return keyOp("readwrite", function (st) { return st.clear(); }); }
+  function lockedErr() { var e = new Error("Company data is locked on this computer. Enter the company password to open it."); e.code = "pw/locked"; return e; }
+  function seal(obj) {
+    if (!S.key) return Promise.reject(lockedErr());
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return crypto.subtle.encrypt({ name:"AES-GCM", iv:iv, additionalData:aad() }, S.key.aes, new TextEncoder().encode(JSON.stringify(obj === undefined ? null : obj)))
+      .then(function (ct) { return { e:1, iv:b64(iv), ct:b64(new Uint8Array(ct)) }; });
+  }
+  function isSealed(x) { return !!(x && typeof x === "object" && x.e === 1 && typeof x.ct === "string"); }
+  function unseal(x) {
+    if (!isSealed(x)) return Promise.resolve(x);
+    if (!S.key) return Promise.reject(lockedErr());
+    return crypto.subtle.decrypt({ name:"AES-GCM", iv:unb64(x.iv), additionalData:aad() }, S.key.aes, unb64(x.ct))
+      .then(function (pt) { return JSON.parse(new TextDecoder().decode(pt)); });
+  }
+  // a record's id: readable when encryption is off, a keyed hash when it is on
+  function nameKey(t) {
+    var k = keyOf(t);
+    if (!S.enc) return Promise.resolve(k);
+    if (!S.key) return Promise.reject(lockedErr());
+    return crypto.subtle.sign("HMAC", S.key.mac, new TextEncoder().encode(k)).then(function (sig) {
+      var u = new Uint8Array(sig).slice(0, 16), h = ""; for (var i = 0; i < u.length; i++) h += ("0" + u[i].toString(16)).slice(-2);
+      return "h" + h;
+    });
+  }
+  // writes must not go out readable once the company has turned encryption on
+  function needKey() {
+    if (S.enc && !S.key) { setTimeout(function () { openUnlock(); }, 0); return Promise.reject(lockedErr()); }
+    return Promise.resolve();
+  }
+  function sealRec(obj) { return S.enc ? seal(obj).then(function (x) { return { s:x }; }) : Promise.resolve(obj); }
+  function openRec(d) { return d && d.s ? unseal(d.s).then(function (x) { return Object.assign({}, x); }) : Promise.resolve(d); }
+  function sealInv(rec) {
+    if (!S.enc) return Promise.resolve(rec);
+    var secret = {}, out = {};
+    Object.keys(rec).forEach(function (k) { if (INV_SECRET.indexOf(k) >= 0) secret[k] = rec[k]; else out[k] = rec[k]; });
+    return seal(secret).then(function (x) { out.s = x; return out; });
+  }
+  function openInv(row) {
+    if (!row || !row.s) return Promise.resolve(row);
+    return unseal(row.s).then(function (x) { var r = Object.assign({}, row, x); delete r.s; return r; });
+  }
+  function sealDetail(action, detail) {
+    if (!detail || !S.enc || isSealed(detail)) return Promise.resolve(detail || null);
+    if (!S.key) return action === "signin" ? Promise.resolve(detail) : Promise.reject(lockedErr());
+    return seal(detail);
+  }
+  function loadCrypto() {
+    S.enc = false; S.key = null; S.crypto = null; S.locked = false;
+    var cid = S.cid;
+    return FB.getDoc(FB.doc(db, "companies", cid, "settings", "crypto")).then(function (d) {
+      if (S.cid !== cid || !d.exists()) return;
+      S.enc = true; S.crypto = d.data();
+      return keyGet(cid).then(function (k) {
+        if (S.cid !== cid) return;
+        if (k && k.kv === S.crypto.kv && k.aes) S.key = k; else S.locked = true;
+      });
+    });
+  }
+  function unlockWith(secret, useRecovery) {
+    var c = S.crypto, cid = S.cid;
+    return unwrapRaw(useRecovery ? c.r : c.p, useRecovery ? normRecovery(secret) : secret).then(function (raw) {
+      return importKeys(raw, c.kv).then(function (k) {
+        raw.fill(0);
+        S.key = k; S.locked = false;
+        return keyPut(cid, k).then(function () { return k; });
+      });
+    });
+  }
+  // owner: turn encryption on. Returns the recovery key, which is shown once.
+  function enableEncryption(password) {
+    if (S.role !== "owner") return Promise.reject(new Error("Only the owner can turn on encryption."));
+    if (S.enc) return Promise.reject(new Error("Encryption is already on for this company."));
+    var raw = crypto.getRandomValues(new Uint8Array(64)), rk = makeRecovery(), kv = randId(12);
+    return Promise.all([wrapRaw(raw, password, PW_ITER), wrapRaw(raw, normRecovery(rk), RK_ITER), importKeys(raw, kv)]).then(function (r) {
+      raw.fill(0);
+      var doc = { v:1, kv:kv, p:r[0], r:r[1], by:S.user.uid, at:FB.serverTimestamp(), done:false };
+      // the record is written before the key is used, so a half-finished change can always be resumed
+      return loggedWrite("company.encrypt", null, [{ ref:FB.doc(db, "companies", S.cid, "settings", "crypto"), data:doc }]).then(function () {
+        S.enc = true; S.crypto = Object.assign({}, doc, { at:null }); S.key = r[2]; S.locked = false;
+        return keyPut(S.cid, r[2]);
+      }).then(function () { emit(); return rk; });
+    });
+  }
+  function changePassword(current, next, useRecovery) {
+    if (S.role !== "owner") return Promise.reject(new Error("Only the owner can change the company password."));
+    var c = S.crypto;
+    return unwrapRaw(useRecovery ? c.r : c.p, useRecovery ? normRecovery(current) : current).then(function (raw) {
+      return wrapRaw(raw, next, PW_ITER).then(function (w) {
+        return (S.key ? Promise.resolve(S.key) : importKeys(raw, c.kv)).then(function (k) {
+          raw.fill(0);
+          var doc = Object.assign({}, c, { p:w }); delete doc.lastAudit; doc.at = c.at || FB.serverTimestamp();
+          return loggedWrite("company.password", null, [{ ref:FB.doc(db, "companies", S.cid, "settings", "crypto"), data:doc }]).then(function () {
+            S.crypto = doc; S.key = k; S.locked = false;
+            return keyPut(S.cid, k);
+          });
+        });
+      });
+    }).then(function () { emit(); });
+  }
+  // rewrite everything saved before encryption was turned on (safe to run again; skips what's done)
+  function migrate(step) {
+    step = step || function () {};
+    if (!S.enc || !S.key) return Promise.reject(lockedErr());
+    if (RANK[S.role] < 3) return Promise.resolve(0);
+    var done = 0;
+    function batchOf(sets, deletes, withAudit) {
+      var b = FB.writeBatch(db), a = auditRef();
+      return sealDetail("company.encrypt.migrate", { records:sets.length }).then(function (det) {
+        if (withAudit) b.set(a, auditData("company.encrypt.migrate", det));
+        sets.forEach(function (w) { b.set(w.ref, withAudit && w.logged ? Object.assign({}, w.data, { lastAudit:a.id }) : w.data); });
+        (deletes || []).forEach(function (r) { b["delete"](r); });
+        return b.commit();
+      }).then(function () { done += sets.length; step(done); });
+    }
+    function chunks(arr, n) { var out = []; for (var i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; }
+    function serial(list, fn) { return list.reduce(function (p, x) { return p.then(function () { return fn(x); }); }, Promise.resolve()); }
+    function raw(name) { return allDocs(name); }
+    // invoices: secret fields into one sealed field; numbers, dates and status stay as they are
+    var invP = raw("invoices").then(function (rows) {
+      var todo = rows.filter(function (r) { return !r.s && INV_SECRET.some(function (k) { return k in r; }); });
+      return serial(chunks(todo, 100), function (part) {
+        return Promise.all(part.map(function (r) {
+          var id = r._id, d = Object.assign({}, r); delete d._id;
+          return sealInv(d).then(function (x) { return { ref:FB.doc(db, "companies", S.cid, "invoices", id), data:x, logged:true }; });
+        })).then(function (sets) { return batchOf(sets, null, true); });
+      });
+    });
+    function recs(name, field) {
+      return raw(name).then(function (rows) {
+        var todo = rows.filter(function (r) { return !r.s; });
+        return serial(chunks(todo, 100), function (part) {
+          var dels = [];
+          return Promise.all(part.map(function (r) {
+            var id = r._id, d = Object.assign({}, r); delete d._id; delete d.updatedAt;
+            return Promise.all([nameKey(d[field] || id), seal(d)]).then(function (x) {
+              if (x[0] !== id) dels.push(FB.doc(db, "companies", S.cid, name, id));
+              return { ref:FB.doc(db, "companies", S.cid, name, x[0]), data:{ s:x[1], updatedAt:FB.serverTimestamp() } };
+            });
+          })).then(function (sets) { return batchOf(sets, dels, false); });
+        });
+      });
+    }
+    // company profiles: text in one batch each, every image on its own (they are large)
+    var setP = raw("settings").then(function (rows) {
+      var todo = rows.filter(function (r) { return !r.s && r._id !== "crypto" && r._id !== "profiles" && ("p" in r || "v" in r); });
+      return serial(todo, function (r) {
+        var val = "p" in r ? r.p : r.v;
+        return seal(val).then(function (x) {
+          if (JSON.stringify(x).length > 1000000) { toast("One saved image is too large to encrypt; it stays as it was. Upload a smaller one to replace it.", true); return; }
+          var d = { s:x }; if (r.updatedAt) { d.updatedAt = FB.serverTimestamp(); d.updatedBy = S.user.uid; }
+          return batchOf([{ ref:FB.doc(db, "companies", S.cid, "settings", r._id), data:d, logged:true }], null, true);
+        });
+      });
+    });
+    return invP.then(function () { return recs("customers", "name"); }).then(function () { return recs("products", "desc"); })
+      .then(function () { return setP; })
+      .then(function () {
+        if (S.role === "owner" && !S.crypto.done) {
+          var doc = Object.assign({}, S.crypto, { done:true }); delete doc.lastAudit; doc.at = S.crypto.at || FB.serverTimestamp();
+          return loggedWrite("company.encrypt.done", { records:done }, [{ ref:FB.doc(db, "companies", S.cid, "settings", "crypto"), data:doc }]).then(function () { S.crypto = doc; });
+        }
+      }).then(function () { return done; });
+  }
+
   function friendly(e) {
     var c = (e && e.code) || "", m = (e && e.message) || String(e);
+    if (c === "pw/locked") return m;
+    if (c === "pw/wrong-secret") return "That password (or recovery key) doesn't match. Check it and try again.";
     if (/permission-denied|insufficient permissions/i.test(c + m)) return "You don't have permission to do that in this company.";
     if (/popup-closed|cancelled-popup/i.test(c)) return "Sign-in window was closed.";
     if (/popup-blocked/i.test(c)) return "Your browser blocked the sign-in window. Allow pop-ups for this site and try again.";
@@ -123,7 +344,7 @@
     })["catch"](function (e) { console.warn("Online accounts unavailable:", e); return false; });
   }
   function isPassword(u) { return !!(u && u.providerData && u.providerData.some(function (p) { return p.providerId === "password"; })); }
-  function reset() { S.memberships = []; S.invites = []; S.cid = null; S.company = null; S.role = null; }
+  function reset() { S.memberships = []; S.invites = []; S.cid = null; S.company = null; S.role = null; S.enc = false; S.key = null; S.crypto = null; S.locked = false; }
 
   function afterSignIn() {
     var u = S.user, em = (u.email || "").toLowerCase();
@@ -145,9 +366,13 @@
         if (!r[0].exists() || !r[1].exists()) throw new Error("You are no longer a member of that company.");
         S.cid = cid; S.company = Object.assign({ cid:cid }, r[0].data()); S.role = r[1].data().role;
         lsSet("pw.cid", cid);
-        var key = "pw.signedlog." + cid + "." + S.user.uid;
-        try { if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, "1"); log("signin", { method:providerName() }); } } catch (e) {}
-        emit();
+        return loadCrypto()["catch"](function (e) { console.warn("encryption state", e); }).then(function () {
+          var key = "pw.signedlog." + cid + "." + S.user.uid;
+          try { if (!sessionStorage.getItem(key)) { sessionStorage.setItem(key, "1"); log("signin", { method:providerName() }); } } catch (e) {}
+          emit();
+          if (S.locked) setTimeout(function () { openUnlock(); }, 300);
+          else if (S.enc && S.crypto && !S.crypto.done && RANK[S.role] >= 3) resumeMigrate();
+        });
       })["catch"](function (e) {
         S.cid = null; S.company = null; S.role = null; lsSet("pw.cid", null);
         toast(friendly(e), true);
@@ -200,7 +425,8 @@
       try { history.replaceState(null, "", location.pathname); } catch (e) {}
     });
   }
-  function signOut() { lsSet("pw.cid", null); return FB.signOut(auth); }
+  // signing out also forgets this computer's unlocked company keys
+  function signOut() { lsSet("pw.cid", null); S.key = null; return keyClear().then(function () { return FB.signOut(auth); }); }
 
   // ---------------- activity log ----------------
   function auditRef() { return FB.doc(FB.collection(db, "companies", S.cid, "audit")); }
@@ -213,17 +439,20 @@
   function log(action, detail) {
     if (!S.cid || !S.user) return Promise.resolve(null);
     var r = auditRef();
-    return FB.setDoc(r, auditData(action, detail)).then(function () { return r.id; })["catch"](function (e) { console.warn("log failed", e); return null; });
+    return sealDetail(action, detail).then(function (det) { return FB.setDoc(r, auditData(action, det)); })
+      .then(function () { return r.id; })["catch"](function (e) { console.warn("log failed", e); return null; });
   }
   // write one or more documents together with a fresh log entry (the rules require it)
   function loggedWrite(action, detail, writes) {
     var b = FB.writeBatch(db), a = auditRef();
-    b.set(a, auditData(action, detail));
-    writes.forEach(function (w) {
-      var data = Object.assign({}, w.data, { lastAudit:a.id });
-      if (w.merge) b.set(w.ref, data, { merge:true }); else if (w.update) b.update(w.ref, data); else b.set(w.ref, data);
-    });
-    return b.commit().then(function () { return a.id; });
+    return sealDetail(action, detail).then(function (det) {
+      b.set(a, auditData(action, det));
+      writes.forEach(function (w) {
+        var data = Object.assign({}, w.data, { lastAudit:a.id });
+        if (w.merge) b.set(w.ref, data, { merge:true }); else if (w.update) b.update(w.ref, data); else b.set(w.ref, data);
+      });
+      return b.commit();
+    }).then(function () { return a.id; });
   }
 
   // ---------------- companies and team ----------------
@@ -295,7 +524,13 @@
     var q = [FB.collection(db, "companies", S.cid, "audit"), FB.orderBy("at", "desc")];
     if (after) q.push(FB.startAfter(after));
     q.push(FB.limit(50));
-    return FB.getDocs(FB.query.apply(null, q)).then(function (r) { return { rows:r.docs.map(function (d) { return d.data(); }), last:r.docs[r.docs.length - 1] || null }; });
+    return FB.getDocs(FB.query.apply(null, q)).then(function (r) {
+      return Promise.all(r.docs.map(function (d) {
+        var a = d.data();
+        if (!isSealed(a.detail)) return a;
+        return unseal(a.detail).then(function (x) { a.detail = x; return a; }, function () { a.detail = null; a.locked = true; return a; });
+      })).then(function (rows) { return { rows:rows, last:r.docs[r.docs.length - 1] || null }; });
+    });
   }
 
   // ---------------- company profile (bank details, logo, signature, stamp) ----------------
@@ -307,8 +542,16 @@
   // all business profiles of the company: { list:[{id,label}], data:{ id: profile } }
   function loadProfiles() {
     return FB.getDocs(FB.collection(db, "companies", S.cid, "settings")).then(function (q) {
-      var docs = {}, list = null;
+      var docs = {};
       q.docs.forEach(function (d) { docs[d.id] = d.data(); });
+      // sealed profile text and images are opened first; the rest reads as before
+      return Promise.all(Object.keys(docs).map(function (id) {
+        var d = docs[id];
+        if (!d || !d.s || id === "crypto") return null;
+        return unseal(d.s).then(function (x) { var o = Object.assign({}, d); delete o.s; if (/^img_/.test(id)) o.v = x; else o.p = x; docs[id] = o; });
+      })).then(function () { return docs; });
+    }).then(function (docs) {
+      var list = null;
       if (docs.profiles && Array.isArray(docs.profiles.list)) list = docs.profiles.list;
       if (!list) list = docs.profile ? [{ id:"main", label:"" }] : [];
       var data = {};
@@ -334,14 +577,15 @@
     var first = !lastSaved[id], prev = lastSaved[id] || {};
     var plainChanged = Object.keys(plain).some(function (k) { return JSON.stringify(plain[k]) !== JSON.stringify(prev[k]); });
     if (plainChanged) {
-      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", sid(id)), data:{ p:plain, updatedAt:FB.serverTimestamp(), updatedBy:S.user.uid } });
+      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", sid(id)), data:{ p:plain, updatedAt:FB.serverTimestamp(), updatedBy:S.user.uid }, seal:"p" });
       SENSITIVE.forEach(function (k) { if ((plain[k] || "") !== (prev[k] || "")) changed.push(k); });
     }
     IMG_KEYS.forEach(function (k) {
       var v = profile[k] || null;
       if (JSON.stringify(v) === JSON.stringify(prev[k] || null)) return;
       if (v && JSON.stringify(v).length > 900000) { toast("The " + k + " image is too large to save online. Use a smaller image.", true); return; }
-      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", iid(id, k)), data:{ v:v } });
+      if (v && S.enc && JSON.stringify(v).length > 700000) { toast("The " + k + " image is too large to save encrypted. Use a smaller image (under about 500 KB).", true); return; }
+      writes.push({ ref:FB.doc(db, "companies", S.cid, "settings", iid(id, k)), data:{ v:v }, seal:"v" });
       changed.push(k);
     });
     if (!writes.length) return Promise.resolve(false);
@@ -351,7 +595,14 @@
     if (changed.indexOf("upi") >= 0) detail.upi = { from:prev.upi || "", to:plain.upi || "" };
     var action = first ? "profile.create" : (detail.bankAc || detail.bankIfsc || detail.upi) ? "profile.bank" : "profile.update";
     if (first) detail = { fields:changed.slice(0, 20), profile:plain.name || id };
-    return loggedWrite(action, detail, writes).then(function () {
+    // with encryption on, the profile text and each image go out sealed
+    return needKey().then(function () {
+      return Promise.all(writes.map(function (w) {
+        if (!S.enc || !w.seal) return w;
+        var val = w.data[w.seal], d = Object.assign({}, w.data); delete d[w.seal];
+        return seal(val).then(function (x) { d.s = x; return { ref:w.ref, data:d }; });
+      }));
+    }).then(function (ws) { return loggedWrite(action, detail, ws); }).then(function () {
       lastSaved[id] = JSON.parse(JSON.stringify(profile));
       if (id === "main" && plain.name && plain.name !== S.company.name) return updateCompanyName(plain.name, plain.gstin);
     }).then(function () { return true; });
@@ -364,6 +615,7 @@
   }
   // allocate the next number, save the document and its public verification record, all in one transaction
   function issue(opts) {
+    if (S.enc && !S.key) return needKey();
     // opts: { series, makeNumber(seq) -> string, inv, totals, summary, qr (default true) }
     var withQr = opts.qr !== false;
     var cref = FB.doc(db, "companies", S.cid, "counters", opts.series), vid = withQr ? randId(18) : "", aref = auditRef(), out = null;
@@ -375,17 +627,20 @@
         var seq = (c.exists() ? c.data().n : 0) + 1, number = opts.makeNumber(seq), id = opts.series + "_" + seq;
         var sum = opts.summary;
         var facts = { company:sum.company, gstin:sum.gstin || "", number:number, type:opts.inv.type, date:opts.inv.date, total:sum.total };
-        return (withQr ? sealFacts(code, facts) : Promise.resolve(null)).then(function (sealed) {
+        var rec = {
+          cid:S.cid, series:opts.series, seq:seq, number:number, type:opts.inv.type, status:"issued",
+          date:opts.inv.date, buyer:sum.buyer, buyerGstin:sum.buyerGstin || "", total:sum.total, taxable:sum.taxable, tax:sum.tax,
+          data:JSON.parse(JSON.stringify(Object.assign({}, opts.inv, { number:number }))),
+          verifyId:vid, verifyCode:code, payments:[], files:[], createdBy:S.user.uid, createdByEmail:(S.user.email || "").toLowerCase(),
+          createdAt:FB.serverTimestamp(), lastAudit:aref.id
+        };
+        return Promise.all([withQr ? sealFacts(code, facts) : Promise.resolve(null), sealInv(rec),
+          sealDetail("doc.issue", { number:number, type:opts.inv.type, total:sum.total, buyer:sum.buyer })]).then(function (z) {
+          var sealed = z[0];
           var iref = FB.doc(db, "companies", S.cid, "invoices", id);
           if (c.exists()) tx.update(cref, { n:seq }); else tx.set(cref, { n:1 });
-          tx.set(aref, auditData("doc.issue", { number:number, type:opts.inv.type, total:sum.total, buyer:sum.buyer }));
-          tx.set(iref, {
-            cid:S.cid, series:opts.series, seq:seq, number:number, type:opts.inv.type, status:"issued",
-            date:opts.inv.date, buyer:sum.buyer, buyerGstin:sum.buyerGstin || "", total:sum.total, taxable:sum.taxable, tax:sum.tax,
-            data:JSON.parse(JSON.stringify(Object.assign({}, opts.inv, { number:number }))),
-            verifyId:vid, verifyCode:code, payments:[], files:[], createdBy:S.user.uid, createdByEmail:(S.user.email || "").toLowerCase(),
-            createdAt:FB.serverTimestamp(), lastAudit:aref.id
-          });
+          tx.set(aref, auditData("doc.issue", z[2]));
+          tx.set(iref, z[1]);
           // Public record: no customer, no bank, no amounts in readable form - only
           // whether it is issued or cancelled, plus the sealed facts.
           if (withQr) tx.set(FB.doc(db, "verify", vid), {
@@ -401,14 +656,30 @@
     var q = [FB.collection(db, "companies", S.cid, "invoices"), FB.orderBy("createdAt", "desc")];
     if (after) q.push(FB.startAfter(after));
     q.push(FB.limit(40));
-    return FB.getDocs(FB.query.apply(null, q)).then(function (r) { return { rows:r.docs.map(function (d) { return Object.assign({ id:d.id }, d.data()); }), last:r.docs[r.docs.length - 1] || null }; });
+    return FB.getDocs(FB.query.apply(null, q)).then(function (r) {
+      return Promise.all(r.docs.map(function (d) { return openInv(Object.assign({ id:d.id }, d.data())); }))
+        .then(function (rows) { return { rows:rows, last:r.docs[r.docs.length - 1] || null }; });
+    });
   }
   function cancelDoc(row, reason) {
-    var b = FB.writeBatch(db), a = auditRef();
-    b.set(a, auditData("doc.cancel", { number:row.number, reason:reason || "" }));
-    b.update(FB.doc(db, "companies", S.cid, "invoices", row.id), { status:"cancelled", cancelReason:reason || "", cancelledAt:FB.serverTimestamp(), cancelledBy:S.user.uid, lastAudit:a.id });
-    if (row.verifyId) b.update(FB.doc(db, "verify", row.verifyId), { status:"cancelled" });
-    return b.commit();
+    var b = FB.writeBatch(db), a = auditRef(), ref = FB.doc(db, "companies", S.cid, "invoices", row.id);
+    return needKey().then(function () {
+      return sealDetail("doc.cancel", { number:row.number, reason:reason || "" });
+    }).then(function (det) {
+      b.set(a, auditData("doc.cancel", det));
+      if (!S.enc) {
+        b.update(ref, { status:"cancelled", cancelReason:reason || "", cancelledAt:FB.serverTimestamp(), cancelledBy:S.user.uid, lastAudit:a.id });
+        return;
+      }
+      // encrypted: the reason joins the sealed part, so the whole record is written again
+      return FB.getDoc(ref).then(function (d) { return openInv(d.data()); }).then(function (full) {
+        full.cancelReason = reason || ""; delete full.id;
+        return sealInv(Object.assign(full, { status:"cancelled", cancelledAt:FB.serverTimestamp(), cancelledBy:S.user.uid, lastAudit:a.id }));
+      }).then(function (rec) { b.set(ref, rec); });
+    }).then(function () {
+      if (row.verifyId) b.update(FB.doc(db, "verify", row.verifyId), { status:"cancelled" });
+      return b.commit();
+    });
   }
 
   // ---------------- customers and products ----------------
@@ -448,6 +719,16 @@
       jz, FB.getDoc(FB.doc(db, "companies", S.cid)), allDocs("members"), allDocs("settings"), allDocs("customers"),
       allDocs("products"), allDocs("invoices", "createdAt"), allDocs("audit", "at")
     ]).then(function (r) {
+      if (S.enc && !S.key) throw lockedErr();
+      function each(rows, fn) { return Promise.all(rows.map(function (x) { return fn(x)["catch"](function () { return x; }); })); }
+      return Promise.all([
+        each(r[3].filter(function (x) { return x._id !== "crypto"; }), function (x) { return x.s ? unseal(x.s).then(function (v) { var o = Object.assign({}, x); delete o.s; o[/^img_/.test(x._id) ? "v" : "p"] = v; return o; }) : Promise.resolve(x); }),
+        each(r[4], function (x) { return openRec(x).then(function (v) { return Object.assign({ _id:x._id }, v); }); }),
+        each(r[5], function (x) { return openRec(x).then(function (v) { return Object.assign({ _id:x._id }, v); }); }),
+        each(r[6], openInv),
+        each(r[7], function (x) { return isSealed(x.detail) ? unseal(x.detail).then(function (v) { return Object.assign({}, x, { detail:v }); }) : Promise.resolve(x); })
+      ]).then(function (o) { r[3] = o[0]; r[4] = o[1]; r[5] = o[2]; r[6] = o[3]; r[7] = o[4]; return r; });
+    }).then(function (r) {
       var data = plain({ exportedAt:new Date(), exportedBy:S.user.email, company:r[1].data(), members:r[2], settings:r[3],
         customers:r[4], products:r[5], invoices:r[6], activityLog:r[7] });
       var zip = new window.JSZip();
@@ -474,22 +755,38 @@
   }
 
   function listCustomers() {
-    return FB.getDocs(FB.query(FB.collection(db, "companies", S.cid, "customers"), FB.limit(500))).then(function (q) { return q.docs.map(function (d) { return d.data(); }); });
+    return FB.getDocs(FB.query(FB.collection(db, "companies", S.cid, "customers"), FB.limit(500))).then(function (q) { return Promise.all(q.docs.map(function (d) { return openRec(d.data()); })); });
   }
   function saveCustomer(c) {
     if (!c || !c.name) return Promise.resolve();
-    return FB.setDoc(FB.doc(db, "companies", S.cid, "customers", keyOf(c.name)), Object.assign({}, c, { updatedAt:FB.serverTimestamp() }), { merge:true });
+    if (!S.enc) return FB.setDoc(FB.doc(db, "companies", S.cid, "customers", keyOf(c.name)), Object.assign({}, c, { updatedAt:FB.serverTimestamp() }), { merge:true });
+    return needKey().then(function () { return Promise.all([nameKey(c.name), seal(c)]); }).then(function (x) {
+      return FB.setDoc(FB.doc(db, "companies", S.cid, "customers", x[0]), { s:x[1], updatedAt:FB.serverTimestamp() });
+    });
   }
   function listProducts() {
-    return FB.getDocs(FB.query(FB.collection(db, "companies", S.cid, "products"), FB.limit(500))).then(function (q) { return q.docs.map(function (d) { return d.data(); }); });
+    return FB.getDocs(FB.query(FB.collection(db, "companies", S.cid, "products"), FB.limit(500))).then(function (q) { return Promise.all(q.docs.map(function (d) { return openRec(d.data()); })); });
   }
   function saveProducts(items) {
-    var b = FB.writeBatch(db), n = 0;
-    (items || []).forEach(function (it) {
-      if (!it.desc || n > 100) return; n++;
-      b.set(FB.doc(db, "companies", S.cid, "products", keyOf(it.desc)), { desc:it.desc, hsn:it.hsn || "", unit:it.unit || "", rate:+it.rate || 0, gst:+it.gst || 0, updatedAt:FB.serverTimestamp() }, { merge:true });
+    var list = (items || []).filter(function (it) { return it.desc; }).slice(0, 100);
+    if (!list.length) return Promise.resolve();
+    if (!S.enc) {
+      var b = FB.writeBatch(db);
+      list.forEach(function (it) {
+        b.set(FB.doc(db, "companies", S.cid, "products", keyOf(it.desc)), { desc:it.desc, hsn:it.hsn || "", unit:it.unit || "", rate:+it.rate || 0, gst:+it.gst || 0, updatedAt:FB.serverTimestamp() }, { merge:true });
+      });
+      return b.commit();
+    }
+    return needKey().then(function () {
+      return Promise.all(list.map(function (it) {
+        var d = { desc:it.desc, hsn:it.hsn || "", unit:it.unit || "", rate:+it.rate || 0, gst:+it.gst || 0 };
+        return Promise.all([nameKey(it.desc), seal(d)]);
+      }));
+    }).then(function (pairs) {
+      var b = FB.writeBatch(db);
+      pairs.forEach(function (x) { b.set(FB.doc(db, "companies", S.cid, "products", x[0]), { s:x[1], updatedAt:FB.serverTimestamp() }); });
+      return b.commit();
     });
-    return n ? b.commit() : Promise.resolve();
   }
 
   // ---------------- UI: small toast ----------------
@@ -523,6 +820,9 @@
       ".pwc-or::before,.pwc-or::after{content:'';flex:1;height:1px;background:var(--line)}",
       ".pwc-row{display:flex;gap:8px}",
       ".pwc-stack{display:grid;gap:8px}.pwc-stack input[hidden]{display:none}",
+      ".pwc-points{margin:0 0 14px;padding-left:18px;color:var(--ink-soft);font-size:13.5px;line-height:1.45}.pwc-points li{margin-bottom:6px}",
+      ".pwc-rk{font:600 17px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:1px;text-align:center;padding:14px;border:1px dashed var(--accent);border-radius:10px;margin:0 0 12px;user-select:all;word-break:break-all}",
+      ".pwc-dlg label.pwc-check{display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:13.5px;margin:4px 0 12px;cursor:pointer}.pwc-dlg label.pwc-check input{margin-top:3px;flex:none;width:auto}",
       ".pwc-links{display:flex;justify-content:space-between;gap:12px;margin-top:10px;flex-wrap:wrap}",
       ".pwc-links .linkbtn,.pwc-dlg .linkbtn{background:none;border:0;padding:2px 0;color:var(--accent);font:500 13.5px var(--font-ui);cursor:pointer;text-decoration:underline;text-underline-offset:3px}",
       ".pwc-links .linkbtn[hidden]{display:none}",
@@ -640,6 +940,123 @@
     });
   }
 
+  // ---------------- UI: company encryption ----------------
+  function pwField(ph, auto) { return el("input", { type:"password", placeholder:ph, autocomplete:auto || "current-password" }); }
+  function msgEl() { return el("p", { "class":"pwc-msg" }); }
+  function say(m, text, kind) { m.className = "pwc-msg" + (kind ? " " + kind : ""); m.textContent = text; }
+  var migrating = null;
+  function resumeMigrate() {
+    if (migrating) return migrating;
+    toast("Encrypting your saved data…");
+    migrating = migrate(function (n) { toast("Encrypting your saved data… " + n + " records done"); }).then(function (n) {
+      migrating = null; toast(n ? "All saved data is now encrypted (" + n + " records)." : "All saved data is encrypted."); emit();
+    }, function (e) { migrating = null; toast("Encryption paused: " + friendly(e) + " It continues next time you open the company.", true); });
+    return migrating;
+  }
+  function openUnlock() {
+    if (!S.enc || S.key || $("pwcUnlock")) return;
+    return dialog(function (box, d) {
+      d.id = "pwcUnlock";
+      var m = msgEl(), mode = "pw";
+      box.appendChild(el("h2", { text:"Unlock " + (S.company ? S.company.name : "company data") }));
+      var intro = el("p", { text:"This company's invoices, customers and bank details are encrypted. Enter the company password once on this computer. Ask your owner if you don't know it." });
+      box.appendChild(intro);
+      var f = pwField("Company password");
+      var go = el("button", { "class":"st-btn primary", type:"button", text:"Unlock", style:"width:100%" });
+      var sw = el("button", { "class":"linkbtn", type:"button", text:"Forgot the password? Use the recovery key" });
+      function submit() {
+        if (!f.value.trim()) { say(m, "Enter the " + (mode === "pw" ? "company password." : "recovery key."), "bad"); return; }
+        go.disabled = true; say(m, "Checking… this takes a second.");
+        var p = mode === "pw" ? unlockWith(f.value, false) : unlockWith(f.value, true);
+        p.then(function () {
+          d.close(); toast("Unlocked on this computer."); emit();
+          if (mode === "rk" && S.role === "owner") setTimeout(function () { openChangePassword(true, f.value); }, 200);
+          if (S.crypto && !S.crypto.done && RANK[S.role] >= 3) resumeMigrate();
+        }, function (e) { say(m, friendly(e), "bad"); }).then(function () { go.disabled = false; });
+      }
+      go.addEventListener("click", submit);
+      f.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
+      sw.addEventListener("click", function () {
+        mode = mode === "pw" ? "rk" : "pw";
+        f.type = mode === "pw" ? "password" : "text"; f.value = "";
+        f.placeholder = mode === "pw" ? "Company password" : "Recovery key, like ABCD-EFGH-…";
+        sw.textContent = mode === "pw" ? "Forgot the password? Use the recovery key" : "Use the company password instead";
+        intro.textContent = mode === "pw" ? "This company's invoices, customers and bank details are encrypted. Enter the company password once on this computer. Ask your owner if you don't know it."
+          : "Type the recovery key from the sheet you saved when encryption was turned on." + (S.role === "owner" ? " You'll then choose a new company password." : "");
+        say(m, ""); f.focus();
+      });
+      box.appendChild(el("div", { "class":"pwc-stack" }, [f, go]));
+      box.appendChild(el("div", { "class":"pwc-links" }, [sw]));
+      box.appendChild(m);
+      setTimeout(function () { f.focus(); }, 50);
+    });
+  }
+  function recoverySheet(rk) {
+    var txt = "PDF Workbench: recovery key for " + S.company.name + "\r\n\r\n" + rk + "\r\n\r\n" +
+      "Created " + new Date().toLocaleString("en-IN") + " by " + S.user.email + ".\r\n\r\n" +
+      "Keep this somewhere safe and offline (print it, put it in the office safe).\r\n" +
+      "If the company password is ever forgotten, this key is the ONLY way to open the company's invoices again.\r\n" +
+      "Nobody else has a copy, not even PDF Workbench.\r\n";
+    var url = URL.createObjectURL(new Blob([txt], { type:"text/plain" })), a = document.createElement("a");
+    a.href = url; a.download = shortName(S.company.name).replace(/[^\w .-]+/g, "") + " recovery key.txt";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  function openEncrypt() {
+    return dialog(function (box, d) {
+      var m = msgEl();
+      box.appendChild(el("h2", { text:"Turn on encryption" }));
+      box.appendChild(el("p", { text:"Invoices, customers, products, bank details and the activity log are locked with a company password before they leave this computer. Nobody without the password can read them, not even us or Google." }));
+      box.appendChild(el("ul", { "class":"pwc-points" }, [
+        el("li", { text:"Share the password only with staff who should see invoices. Each computer asks for it once." }),
+        el("li", { text:"You'll get a recovery key next. Print it and keep it safe: if the password AND the recovery key are lost, the data can't be recovered by anyone." }),
+        el("li", { text:"Company name, invoice numbers, dates and the team list stay readable so numbering and sign-in keep working. Activity-log entries made before today stay as they were (the log can't be changed)." })
+      ]));
+      var p1 = pwField("Company password (at least 10 characters)", "new-password"), p2 = pwField("Type it again", "new-password");
+      var go = el("button", { "class":"st-btn primary", type:"button", text:"Next: get the recovery key", style:"width:100%" });
+      go.addEventListener("click", function () {
+        if (p1.value.length < 10) { say(m, "Use at least 10 characters. A short sentence works well.", "bad"); return; }
+        if (p1.value !== p2.value) { say(m, "The two passwords don't match.", "bad"); return; }
+        go.disabled = true; say(m, "Setting up… this takes a few seconds.");
+        enableEncryption(p1.value).then(function (rk) {
+          box.textContent = "";
+          box.appendChild(el("h2", { text:"Save your recovery key" }));
+          box.appendChild(el("p", { text:"This is the only way back in if the company password is forgotten. It is shown once." }));
+          box.appendChild(el("div", { "class":"pwc-rk", text:rk }));
+          var dl = el("button", { "class":"st-btn", type:"button", text:"Download it as a file", style:"width:100%;margin-bottom:8px" });
+          dl.addEventListener("click", function () { recoverySheet(rk); });
+          var ok = el("input", { type:"checkbox", id:"pwcRkOk" });
+          var fin = el("button", { "class":"st-btn primary", type:"button", text:"Done: encrypt my saved data", style:"width:100%", disabled:true });
+          ok.addEventListener("change", function () { fin.disabled = !ok.checked; });
+          fin.addEventListener("click", function () { d.close(); resumeMigrate(); });
+          box.appendChild(dl);
+          box.appendChild(el("label", { "class":"pwc-check" }, [ok, " I've printed or saved the recovery key somewhere safe"]));
+          box.appendChild(fin);
+        }, function (e) { say(m, friendly(e), "bad"); go.disabled = false; });
+      });
+      box.appendChild(el("div", { "class":"pwc-stack" }, [p1, p2, go]));
+      box.appendChild(m);
+    });
+  }
+  function openChangePassword(fromRecovery, recoveryKey) {
+    return dialog(function (box, d) {
+      var m = msgEl();
+      box.appendChild(el("h2", { text:fromRecovery ? "Choose a new company password" : "Change the company password" }));
+      box.appendChild(el("p", { text:"Staff will need the new password on computers that aren't unlocked yet. Computers already unlocked keep working. Do this when someone who knew the password leaves." }));
+      var cur = pwField("Current company password"), p1 = pwField("New password (at least 10 characters)", "new-password"), p2 = pwField("Type it again", "new-password");
+      var go = el("button", { "class":"st-btn primary", type:"button", text:"Change password", style:"width:100%" });
+      go.addEventListener("click", function () {
+        if (!fromRecovery && !cur.value) { say(m, "Enter the current password.", "bad"); return; }
+        if (p1.value.length < 10) { say(m, "Use at least 10 characters.", "bad"); return; }
+        if (p1.value !== p2.value) { say(m, "The two new passwords don't match.", "bad"); return; }
+        go.disabled = true; say(m, "Changing…");
+        changePassword(fromRecovery ? recoveryKey : cur.value, p1.value, !!fromRecovery).then(function () { d.close(); toast("Company password changed."); },
+          function (e) { say(m, friendly(e), "bad"); go.disabled = false; });
+      });
+      box.appendChild(el("div", { "class":"pwc-stack" }, (fromRecovery ? [] : [cur]).concat([p1, p2, go])));
+      box.appendChild(m);
+    });
+  }
+
   // ---------------- UI: confirm the email of a new password account ----------------
   function openVerify() {
     if ($("pwcVerify")) return;
@@ -738,6 +1155,10 @@
         slot.appendChild(el("button", { "class":"pwc-acct out", type:"button", html:'<span class="nm">Confirm your email</span>', title:"Open the link we emailed you, then confirm here", onclick:function () { openVerify(); } }));
         return;
       }
+      if (S.locked) {
+        slot.appendChild(el("button", { "class":"pwc-acct out", type:"button", html:'<span class="nm">Unlock company data</span>', title:"Enter the company password", onclick:function () { openUnlock(); } }));
+        return;
+      }
       var label = S.company ? shortName(S.company.name) : "Set up company";
       var av = el("span", { "class":"av" });
       if (S.user.photoURL) av.appendChild(el("img", { src:S.user.photoURL, alt:"", referrerpolicy:"no-referrer" })); else av.textContent = initials(S.user.displayName || S.user.email);
@@ -756,6 +1177,8 @@
       if (hooks.open) {
         m.appendChild(el("button", { type:"button", text:"Saved documents", onclick:function () { m.remove(); hooks.open("docs"); } }));
         if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Team & activity log", onclick:function () { m.remove(); hooks.open("team"); } }));
+        if (S.role === "owner" && !S.enc) m.appendChild(el("button", { type:"button", text:"Turn on encryption", onclick:function () { m.remove(); openEncrypt(); } }));
+        if (S.role === "owner" && S.enc && S.key) m.appendChild(el("button", { type:"button", text:"Change company password", onclick:function () { m.remove(); openChangePassword(false); } }));
         if (RANK[S.role] >= 3) m.appendChild(el("button", { type:"button", text:"Download a backup", onclick:function () {
           m.remove(); toast("Preparing the backup…");
           backup().then(function (r) { toast("Backup downloaded: " + r.name + " (" + r.invoices + " documents)."); }, function (e) { toast(friendly(e), true); });
@@ -780,7 +1203,7 @@
     "signin":"signed in", "company.create":"created the company", "company.rename":"renamed the company", "company.domain":"changed the allowed email domain",
     "member.invite":"invited", "member.invite.revoke":"cancelled the invitation for", "member.join":"joined the company", "member.role":"changed the role of",
     "member.remove":"removed", "profile.update":"updated company details", "profile.create":"saved the company details online", "profile.list":"changed the list of business profiles", "profile.bank":"changed bank / UPI details",
-    "company.export":"downloaded a backup of all company data", "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
+    "company.export":"downloaded a backup of all company data", "company.encrypt":"turned on encryption", "company.encrypt.migrate":"encrypted saved records", "company.encrypt.done":"finished encrypting saved data", "company.password":"changed the company password", "doc.issue":"issued", "doc.cancel":"cancelled", "doc.download":"downloaded", "doc.view":"opened", "customers.view":"opened the customer list"
   };
   function when(ts) {
     if (!ts || !ts.toDate) return "";
@@ -794,6 +1217,7 @@
   }
   function describe(a) {
     var d = a.detail || {}, v = ACTIONS[a.action] || a.action, extra = "";
+    if (a.locked) return (a.email || "Someone") + " " + v + " (details are encrypted; unlock to read them)";
     if (a.action === "doc.issue") extra = (d.type || "document") + " " + (d.number || "") + (d.total != null ? ", ₹" + Number(d.total).toLocaleString("en-IN", { minimumFractionDigits:2, maximumFractionDigits:2 }) : "") + (d.buyer ? " to " + d.buyer : "");
     else if (a.action === "doc.cancel" || a.action === "doc.download" || a.action === "doc.view") extra = (d.number || "") + (d.reason ? " (" + d.reason + ")" : "");
     else if (a.action === "member.invite") extra = (d.email || "") + " as " + (ROLES[d.role] || d.role);
@@ -948,6 +1372,11 @@
     signIn:openSignIn, verify:openVerify, setup:openSetup, signOut:signOut, mountAccount:mountAccount, openMenu:openMenu, shortName:shortName, backup:backup, ready:function () { return !!(S.loaded && S.user && S.company); },
     loadProfile:loadProfile, loadProfiles:loadProfiles, saveProfile:saveProfile, saveProfileIndex:saveProfileIndex, peekNumber:peekNumber, issue:issue, log:log,
     listCustomers:listCustomers, saveCustomer:saveCustomer, listProducts:listProducts, saveProducts:saveProducts,
-    renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, SITE:SITE, verifyUrl:verifyUrl
+    renderTeam:renderTeam, renderDocs:renderDocs, listDocs:listDocs, toast:toast, friendly:friendly, unlock:function () { return openUnlock(); }, SITE:SITE, verifyUrl:verifyUrl
+  };
+  // automated tests only: never set on the live site
+  if (window.PW_TEST === "cloud") window.PWCloud._t = {
+    use:function (fb, d) { FB = fb; db = d; }, enableEncryption:enableEncryption, migrate:migrate, unlockWith:unlockWith, loadCrypto:loadCrypto,
+    changePassword:changePassword, keyClear:keyClear, cancelDoc:cancelDoc, backup:backup, listAudit:listAudit, openEncrypt:openEncrypt, openUnlock:openUnlock
   };
 })();

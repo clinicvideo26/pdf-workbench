@@ -38,6 +38,11 @@ service cloud.firestore {
     }
     function unchanged(keys) { return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys); }
 
+    // ---------- encryption: once the owner turns it on, private fields may only be written sealed ----------
+    function encOn(cid) { return exists(/databases/$(db)/documents/companies/$(cid)/settings/crypto); }
+    function isSealed(m) { return m is map && m.keys().hasOnly(['e', 'iv', 'ct']) && m.e == 1; }
+    function invPlain() { return request.resource.data.keys().hasAny(['buyer', 'buyerGstin', 'total', 'taxable', 'tax', 'data', 'verifyCode', 'cancelReason']); }
+
     // ---------- companies ----------
     match /companies/{cid} {
       // a signed-in person creates a company and, in the same write, becomes its owner
@@ -92,6 +97,8 @@ service cloud.firestore {
           && request.resource.data.at == request.time
           && request.resource.data.action is string && request.resource.data.action.size() <= 60
           && (!('detail' in request.resource.data) || request.resource.data.detail is map)
+          && (!('detail' in request.resource.data) || request.resource.data.action == 'signin'
+              || isSealed(request.resource.data.detail) || !encOn(cid))
           && (!('ua' in request.resource.data) || (request.resource.data.ua is string && request.resource.data.ua.size() <= 300));
         allow read: if atLeast(cid, 'admin');
         allow update, delete: if false;
@@ -100,7 +107,19 @@ service cloud.firestore {
       // ---- company profile, bank details, logo, signature, stamp ----
       match /settings/{key} {
         allow read: if isMember(cid);
-        allow write: if atLeast(cid, 'admin') && logged(cid);
+        allow create, update: if key != 'crypto' && atLeast(cid, 'admin') && logged(cid)
+          && (key == 'profiles' || !encOn(cid)
+              || (request.resource.data.keys().hasOnly(['s', 'updatedAt', 'updatedBy', 'lastAudit']) && isSealed(request.resource.data.s)));
+      }
+      // the company key, locked with the company password and the recovery key; only the owner sets it, nobody removes it
+      match /settings/crypto {
+        allow create: if atLeast(cid, 'owner') && logged(cid)
+          && request.resource.data.keys().hasOnly(['v', 'kv', 'p', 'r', 'by', 'at', 'done', 'lastAudit'])
+          && request.resource.data.kv is string && request.resource.data.p is map && request.resource.data.r is map;
+        allow update: if atLeast(cid, 'owner') && logged(cid)
+          && request.resource.data.keys().hasOnly(['v', 'kv', 'p', 'r', 'by', 'at', 'done', 'lastAudit'])
+          && unchanged(['kv', 'r']);
+        allow delete: if false;
       }
 
       // ---- running numbers: one series per document type and financial year, only ever +1 ----
@@ -122,10 +141,12 @@ service cloud.firestore {
           && getAfter(/databases/$(db)/documents/companies/$(cid)/counters/$(request.resource.data.series)).data.n == request.resource.data.seq
           && request.resource.data.status == 'issued'
           && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.createdAt == request.time;
+          && request.resource.data.createdAt == request.time
+          && (!encOn(cid) || (isSealed(request.resource.data.get('s', null)) && !invPlain()));
         // admins may cancel or update; staff may only record payments and attachments. Number never changes.
         allow update: if logged(cid)
           && unchanged(['cid', 'series', 'seq', 'number', 'type', 'createdBy', 'createdAt', 'verifyId'])
+          && (!encOn(cid) || !invPlain())
           && (atLeast(cid, 'admin')
               || (atLeast(cid, 'staff') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payments', 'files', 'lastAudit', 'updatedAt', 'updatedBy'])));
         allow delete: if false;
@@ -134,12 +155,14 @@ service cloud.firestore {
       // ---- saved customers and products ----
       match /customers/{id} {
         allow read: if isMember(cid);
-        allow create, update: if atLeast(cid, 'staff');
+        allow create, update: if atLeast(cid, 'staff')
+          && (!encOn(cid) || (request.resource.data.keys().hasOnly(['s', 'updatedAt']) && isSealed(request.resource.data.s)));
         allow delete: if atLeast(cid, 'admin');
       }
       match /products/{id} {
         allow read: if isMember(cid);
-        allow create, update: if atLeast(cid, 'staff');
+        allow create, update: if atLeast(cid, 'staff')
+          && (!encOn(cid) || (request.resource.data.keys().hasOnly(['s', 'updatedAt']) && isSealed(request.resource.data.s)));
         allow delete: if atLeast(cid, 'admin');
       }
     }

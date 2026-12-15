@@ -4,7 +4,7 @@
    Fonts and icons: served from cache and refreshed in the background.
    Text-recognition engine from jsDelivr: cached after first use so scanned-page editing works offline.
    Documents are never fetched or cached: they are opened from the user's disk. */
-var VERSION = "pw-v7";
+var VERSION = "pw-v8";
 var CORE = [
   "./", "index.html", "privacy.html", "terms.html", "about.html", "manifest.webmanifest",
   "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/pdf-lib.min.js",
